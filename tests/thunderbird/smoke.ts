@@ -4,7 +4,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join, normalize, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, normalize, resolve, sep } from "node:path";
 import { commands, downloadOutput, NATIVE_HOST, receiptSchema, type Receipt } from "@thunder-mcp/protocol";
 import { compileHelper, helperConfig } from "../../scripts/build-helper";
 import { registerNativeHost, unregisterNativeHost } from "../../scripts/native-registration";
@@ -427,7 +427,8 @@ async function smoke(dir: string, smtp: ReturnType<typeof smtpSink>) {
       assert.equal(entry.exitCode, 0, entry.stderr.toString());
       assert(!entry.stdout.includes(token) && !entry.stdout.includes(pairingKey));
       const spec = JSON.parse(entry.stdout.toString());
-      assert.equal(spec.command, host.executable);
+      assert(isAbsolute(spec.command));
+      assert.equal(realpathSync.native(spec.command), realpathSync.native(host.executable));
       assert.equal(spec.args[0], "stdio");
       const statusCall = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "mail_status", arguments: {} } };
       const stdio = Bun.spawn([spec.command, ...spec.args], {

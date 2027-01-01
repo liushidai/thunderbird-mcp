@@ -1,7 +1,7 @@
 // Run the actual installer and compiled server with isolated data and a random loopback port.
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { join, dirname, posix } from "node:path";
+import { join, dirname, isAbsolute, posix, toNamespacedPath } from "node:path";
 import { tmpdir } from "node:os";
 import { unzipSync } from "fflate";
 import { version } from "../../package.json";
@@ -22,15 +22,17 @@ const name = NATIVE_HOST + ".test_" + crypto.randomUUID().replaceAll("-", "");
 const host = { name, executable: join(app, bin), extensionId: manifestJson.browser_specific_settings.gecko.id,
   manifestPath: join(app, name + ".json") };
 const env = { ...process.env, THUNDER_MCP_HOME: home, THUNDER_MCP_TEST_HOST: name };
-function nativeMessage(request: object, id = host.extensionId, size?: number) {
+function nativeMessage(request: object, options: { id?: string; size?: number; manifest?: string } = {}) {
+  const { id = host.extensionId, size, manifest = host.manifestPath } = options;
   const body = Buffer.from(JSON.stringify(request));
   const header = Buffer.alloc(4);
   header.writeUInt32LE(size ?? body.length);
-  const child = Bun.spawnSync([host.executable, host.manifestPath, id], {
+  const child = Bun.spawnSync([host.executable, manifest, id], {
     cwd: temp, stdin: Buffer.concat([header, body]), timeout: 8_000,
   });
   assert.equal(child.stderr.length, 0);
   if (child.exitCode !== 0) {
+    assert.equal(child.exitCode, 1);
     assert.equal(child.stdout.length, 0);
     return null;
   }
@@ -128,9 +130,18 @@ try {
     }
     const discover = { type: "discover", version: PROTOCOL_VERSION, extensionVersion: version,
       thunderbirdVersion: "140.0", origin: "moz-extension://" + crypto.randomUUID() };
-    assert.equal(nativeMessage(discover, "other@example.invalid"), null);
-    assert.equal(nativeMessage(discover, host.extensionId, 4097), null);
-    assert.deepEqual(nativeMessage(discover), { state: "ready", port: config.port });
+    assert.equal(nativeMessage(discover, { id: "other@example.invalid" }), null);
+    assert.equal(nativeMessage(discover, { size: 4097 }), null);
+    const ready = { state: "ready", port: config.port };
+    assert.deepEqual(nativeMessage(discover), ready);
+
+    // Exercise a Windows alias even on volumes without 8.3 names. A separate
+    // copy of the same binary must still fail the executable identity check.
+    const manifest = join(temp, name + ".json");
+    writeFileSync(manifest, JSON.stringify({ ...registration, path: toNamespacedPath(host.executable) }), { flag: "wx" });
+    assert.deepEqual(nativeMessage(discover, { manifest }), ready);
+    writeFileSync(manifest, JSON.stringify({ ...registration, path: join(bundle, bin) }));
+    assert.equal(nativeMessage(discover, { manifest }), null);
     const response = nativeMessage({ ...discover, type: "pair", port: config.port });
     assert(response?.state === "paired" && response.port === config.port && response.pairingKey === config.pairingKey);
     assert(!JSON.stringify(response).includes(config.token));
@@ -144,7 +155,8 @@ try {
     const json = entry.stdout.toString();
     assert(!json.includes(config.token) && !json.includes(config.pairingKey));
     const spec = JSON.parse(json);
-    assert.equal(spec.command, host.executable);
+    assert(isAbsolute(spec.command));
+    assert.equal(realpathSync.native(spec.command), realpathSync.native(host.executable));
     assert.equal(spec.args[0], "stdio");
     assert.match(spec.args[1], /^[a-f0-9]{32}$/);
     const statusRequest = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "mail_status", arguments: {} } };

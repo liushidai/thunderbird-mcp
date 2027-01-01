@@ -81,8 +81,12 @@ export async function runNativeHost() {
     const host = JSON.parse(readFileSync(path, "utf8"));
     if (host.name !== NATIVE_HOST && !host.name?.startsWith(NATIVE_HOST + ".test_")) throw new Error();
     if (basename(path) !== host.name + ".json" || host.type !== "stdio" ||
-        host.allowed_extensions?.length !== 1 || host.allowed_extensions[0] !== caller ||
-        realpathSync(host.path) !== realpathSync(process.execPath)) throw new Error();
+        host.allowed_extensions?.length !== 1 || host.allowed_extensions[0] !== caller) throw new Error();
+    // Windows may register an 8.3 path while the running EXE has its long name.
+    // Resolve both through the OS before comparing the full executable paths.
+    if (!isAbsolute(host.path) || realpathSync.native(host.path) !== realpathSync.native(process.execPath)) {
+      throw new Error();
+    }
     const header = readBytes(4);
     const little = endianness() === "LE";
     const size = little ? header.readUInt32LE() : header.readUInt32BE();
