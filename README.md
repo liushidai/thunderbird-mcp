@@ -4,9 +4,9 @@ Thunder MCP 将本机 Thunderbird 接入支持 Streamable HTTP 的 MCP 客户端
 
 ## Windows x64 快速安装
 
-1. 完整解压 `Thunder-MCP-1.0.0-Windows-x64.zip`，运行 `Install.cmd`。程序安装到当前用户的 `%LOCALAPPDATA%\ThunderMCP\app-1.0.0`，无需另外安装 Bun。请保留解压目录，卸载时还会用到。
+1. 从 [GitHub Releases](https://github.com/liushidai/thunderbird-mcp/releases/latest) 下载 `Thunder-MCP-<版本号>-Windows-x64.zip`，完整解压后运行 `Install.cmd`。程序安装到当前用户的 `%LOCALAPPDATA%\ThunderMCP\app-<版本号>`，无需另外安装 Bun。请保留解压目录，卸载时还会用到。
 2. 运行安装目录内的 `thunder-mcp.exe`，保持窗口打开。它只监听本机 `127.0.0.1:38173`。停止服务可按 Ctrl+C。
-3. 在 Thunderbird 中打开“附加组件和主题”，从齿轮菜单选择“从文件安装附加组件”，选择同一目录内的 `thunder-mcp-1.0.0.xpi`。最低版本为 137，测试环境为 Windows 上的 Thunderbird 162.0。安装包和扩展均为本地未签名构建。
+3. 在 Thunderbird 中打开“附加组件和主题”，从齿轮菜单选择“从文件安装附加组件”，选择同一目录内的 `thunder-mcp-<版本号>.xpi`。最低版本为 137，测试环境为 Windows 上的 Thunderbird 162.0。安装包和扩展均未签名。
 4. 打开 `%LOCALAPPDATA%\ThunderMCP\config.json`，将 **pairingKey** 的值填入扩展设置。确认端口，阅读数据共享说明后点击“保存并连接”。等待“已连接”。扩展重启后会自动重连。
 5. 按下节说明接入客户端。**token** 只供 MCP 客户端使用，与扩展密钥不同。不要把任何密钥、配置文件或配置截图发给聊天服务。
 
@@ -100,7 +100,7 @@ mise exec -- bun run build
 mise exec -- bun run start
 ```
 
-将 `dist/thunder-mcp-1.0.0.xpi` 装入 Thunderbird。服务端也可以直接执行 `bun dist/server.js`。在已激活 mise 的终端中，可使用以下开发命令。
+将 `dist/thunder-mcp-<版本号>.xpi` 装入 Thunderbird。服务端也可以直接执行 `bun dist/server.js`。在已激活 mise 的终端中，可使用以下开发命令。
 
 | 命令 | 作用 |
 |---|---|
@@ -109,5 +109,18 @@ mise exec -- bun run start
 | `bun test` | 运行不依赖真实邮箱的自动化测试 |
 | `bun run test:thunderbird` | 启动独立临时 Thunderbird 配置，验证扩展和 MCP。可用 `THUNDERBIRD_PATH` 指定程序路径 |
 | `bun run release:windows` | 在 Windows x64 生成发行 ZIP、源码 ZIP、独立程序、扩展和 SHA-256 清单，并执行隔离安装验收 |
+
+## 自动发布
+
+在要发布的提交上新建并推送一个 `v主版本.次版本.修订号` 标签。例如发布 1.0.1 时执行
+
+```sh
+git tag -a v1.0.1 -m "Thunder MCP v1.0.1"
+git push origin v1.0.1
+```
+
+[Release 工作流](https://github.com/liushidai/thunderbird-mcp/actions/workflows/release.yml) 从标签取得版本号，只在构建副本中同步各包和扩展清单。无需手动改版本号或配置额外令牌。Windows 构建通过类型检查、测试和安装验收后，发布任务会复核 SHA-256，生成发布说明并上传 Windows x64 ZIP、独立 XPI、带发布版本号的源码 ZIP 和 `SHA256SUMS.txt`。
+
+如需试跑，在 **Actions → Release → Run workflow** 中输入示例标签。手动运行只构建和校验，可在运行页面下载产物。推送普通分支、删除标签和带预发布后缀的标签均不会发布。
 
 进一步阅读 [架构与安全边界](docs/architecture.md) 和 [版本记录](CHANGELOG.md)。

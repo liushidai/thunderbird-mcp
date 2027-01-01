@@ -24,11 +24,22 @@ const run = (cmd: string) => {
 const hash = (bytes: Uint8Array) => new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
 try {
   mkdirSync(bundle);
-  const zipped = readFileSync(join(import.meta.dir, "../../dist", pkg));
-  const sums = readFileSync(join(import.meta.dir, "../../dist/SHA256SUMS.txt"), "utf8");
-  assert(sums.includes(hash(zipped) + "  " + pkg));
-  const files = unzipSync(zipped);
+  const dist = join(import.meta.dir, "../../dist");
   const xpi = "thunder-mcp-" + version + ".xpi";
+  const source = "Thunder-MCP-" + version + "-source.zip";
+  const zipped = readFileSync(join(dist, pkg));
+  const addon = readFileSync(join(dist, xpi));
+  const sources = readFileSync(join(dist, source));
+  assert.equal(readFileSync(join(dist, "SHA256SUMS.txt"), "utf8"),
+    [hash(zipped) + "  " + pkg, hash(addon) + "  " + xpi, hash(sources) + "  " + source].join("\n") + "\n");
+  const files = unzipSync(zipped);
+  assert.equal(hash(files[xpi]!), hash(addon));
+  assert.equal(JSON.parse(new TextDecoder().decode(unzipSync(addon)["manifest.json"])).version, version);
+  const tree = unzipSync(sources);
+  for (const path of ["package.json", "packages/server/package.json", "packages/protocol/package.json",
+    "packages/extension/package.json", "packages/extension/manifest.json"]) {
+    assert.equal(JSON.parse(new TextDecoder().decode(tree[path])).version, version, path);
+  }
   assert.deepEqual(Object.keys(files).sort(),
     ["Install.cmd", "Uninstall.cmd", "README.md", "CHANGELOG.md", "SHA256SUMS.txt", xpi, bin].sort());
   const manifest = new TextDecoder().decode(files["SHA256SUMS.txt"]);

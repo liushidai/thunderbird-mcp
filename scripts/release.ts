@@ -43,7 +43,7 @@ const sources: Record<string, Uint8Array> = {};
 for (const file of [
   ".editorconfig", ".gitignore", "README.md", "CHANGELOG.md", "docs/architecture.md",
   "package.json", "tsconfig.json", "tsconfig.base.json", "mise.toml", "bun.lock",
-  "packages/extension/manifest.json",
+  "packages/extension/manifest.json", ".github/workflows/release.yml",
 ]) sources[file] = await readFile(file);
 for (const pkg of ["server", "protocol", "extension"]) {
   for (const file of ["package.json", "tsconfig.json"]) {
