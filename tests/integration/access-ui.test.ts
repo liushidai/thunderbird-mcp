@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { nonce, type AdminCommand } from "@thunder-mcp/protocol";
 import { Access } from "../../packages/server/src/access";
 import manifest from "../../packages/extension/manifest.json";
-import { OPTIONS_PAGE } from "../../packages/extension/src/settings";
+import { OPTIONS_PAGE, type OperationLogAction, type OperationLogItem } from "../../packages/extension/src/settings";
+import { ActivityArchive } from "../../packages/extension/src/operations/history";
 import { connectionTemplate } from "../../packages/extension/src/ui/options/templates";
 
 test("initial pairing contains a single explicit action with no fields or file upload", async () => {
@@ -78,6 +79,9 @@ async function setupAccessPage(legacy = false, inTab = false) {
   const service = new Access(options);
   const commands: AdminCommand[] = [];
   const opened: string[] = [];
+  const history = { load: async (): Promise<OperationLogItem[]> => [] };
+  const archive = new ActivityArchive();
+  const db = { get: async () => ({}), set: async () => {} };
   const messenger = {
     tabs: {
       getCurrent: async () => inTab ? { id: 42 } : undefined,
@@ -88,7 +92,12 @@ async function setupAccessPage(legacy = false, inTab = false) {
     runtime: {
       getManifest: () => ({ version: "1.1.0" }),
       getURL: (path: string) => "moz-extension://fixture/" + path,
-      sendMessage: async (action: {type: string; command: AdminCommand}) => {
+      sendMessage: async (action: OperationLogAction | { type: "access"; command: AdminCommand } | { type: "status" }) => {
+        if (action.type === "history.list") return archive.page(db, await history.load(), action);
+        if (action.type === "history.retention") {
+          await archive.update(db, Date.now(), [], {}, action.retention);
+          return archive.page(db, [], { type: "history.list" });
+        }
         if (action.type === "status") return { paired: true, port: options.port, state: "connected" };
         if (action.type !== "access") throw new Error("Unexpected settings message");
         commands.push(action.command);
@@ -103,15 +112,95 @@ async function setupAccessPage(legacy = false, inTab = false) {
     userActivation: { isActive: true }, clipboard: { writeText: async (text: string) => { copied.push(text); } },
   };
   runInNewContext(await script.outputs[0]!.text(), {
-    window, document, messenger, navigator, setInterval() {}, clearTimeout() {}, setTimeout() {},
+    window, document, messenger, navigator, setInterval() {}, clearTimeout() {},
+    setTimeout(fn: () => void, ms: number) { if (ms === 180) fn(); },
   });
   const click = async (id: string, isTrusted = true) => {
     node(id).listeners.click!({ isTrusted });
     await Bun.sleep(0);
   };
   await Bun.sleep(0);
-  return { nodes, node, commands, click, copied, options, service, document, window, navigator, opened };
+  return { nodes, node, commands, click, copied, options, service, document, window, navigator, opened, history };
 }
+
+test("activity log filters and pages local receipts, switches language and discards stale replies", async () => {
+  const { node, click, history, commands } = await setupAccessPage();
+  const data: OperationLogItem[] = Array.from({ length: 11 }, (_, i) => ({
+    created: Date.now() - i * 1000, clientId: i ? "default" : "work", operationId: crypto.randomUUID(),
+    mode: i ? "manual" : "automatic", state: i ? "completed" : "partial",
+    kind: i ? "move" : "delete", total: 3, succeeded: i ? 3 : 1,
+  }));
+  history.load = async () => data;
+  await click("tab-history");
+  const list = node("history-list");
+  expect(list.children).toHaveLength(10);
+  expect(list.textContent).toContain("自动执行");
+  expect(list.textContent).toContain("1 / 3");
+  await click("history-next");
+  expect(list.children).toHaveLength(1);
+  expect(list.textContent).toContain(data[10]!.operationId);
+  const search = node("history-search");
+  const filter = async (value: string) => {
+    search.value = value;
+    search.listeners.input!({ isTrusted: true });
+    await Bun.sleep(0);
+  };
+  await filter("WORK");
+  expect(list.children).toHaveLength(1);
+  await click("language");
+  expect(list.textContent).toContain("Automatic");
+  expect(list.textContent).toContain("Partial");
+  await filter(data[10]!.operationId);
+  expect(list.children).toHaveLength(1);
+  const state = node("history-state");
+  state.value = "partial";
+  state.listeners.change!({ isTrusted: true });
+  await Bun.sleep(0);
+  expect(node("history-message").textContent).toContain("No matching");
+  await filter("Delete");
+  expect(list.textContent).toContain(data[0]!.operationId);
+  history.load = async () => { throw new Error("sensitive detail"); };
+  await click("history-refresh");
+  expect(node("history-message").textContent).toContain("Couldn’t update");
+  expect(node("history-message").textContent).not.toContain("sensitive detail");
+  expect(node("history-retention").value).toBe("");
+  expect(node("history-retention").disabled).toBe(true);
+  const pending = Promise.withResolvers<OperationLogItem[]>();
+  history.load = () => pending.promise;
+  await click("history-refresh");
+  await click("tab-access");
+  pending.resolve(data);
+  await Bun.sleep(0);
+  expect(list.children).toHaveLength(0);
+  expect(search.value).toBe("");
+  expect(commands).toEqual([{ action: "listTokens" }]);
+});
+
+test("retention changes require a local action and confirmation before losing old entries", async () => {
+  const { node, click, window } = await setupAccessPage();
+  const select = node("history-retention");
+  const change = async (value: string, isTrusted = true) => {
+    select.value = value;
+    select.listeners.change!({ isTrusted });
+    await Bun.sleep(0);
+    return select.value;
+  };
+  await click("tab-history");
+  expect(select.value).toBe("90");
+  expect(await change("0", false)).toBe("90");
+  expect(await change("invalid")).toBe("90");
+  window.confirm = () => false;
+  expect(await change("7")).toBe("90");
+  expect(await change("forever")).toBe("forever");
+  expect(await change("0")).toBe("forever");
+  window.confirm = () => true;
+  expect(await change("30")).toBe("30");
+  expect(await change("0")).toBe("0");
+  expect(node("history-filters").hidden).toBe(true);
+  expect(node("history-retention-help").textContent).toContain("防止重复执行");
+  expect(await change("1")).toBe("1");
+  expect(node("history-filters").hidden).toBe(false);
+});
 
 test("the Add-ons Manager has an inline options tab and a shortcut to the same standalone page", async () => {
   expect(manifest.options_ui).toMatchObject({ page: OPTIONS_PAGE, open_in_tab: false });

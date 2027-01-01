@@ -5,6 +5,7 @@ import {
 import { notifyReview } from "../../review";
 import { createAccessControls } from "./access";
 import { createConfirmationControls } from "./confirmation";
+import { createHistory } from "./history";
 import { initLanguage, onLanguageChange, t } from "../language";
 
 initLanguage();
@@ -59,7 +60,8 @@ const disconnect = document.querySelector<HTMLButtonElement>("#disconnect")!;
 const error = document.getElementById("error")!;
 const review = document.querySelector<HTMLButtonElement>("#review")!;
 const offline = document.getElementById("offline")!;
-const panels = ["access", "tokens", "permissions", "confirmation", "connection"] as const;
+const historyPanel = createHistory();
+const panels = ["access", "tokens", "permissions", "confirmation", "history", "connection"] as const;
 type Panel = typeof panels[number];
 let currentPanel: Panel = "access";
 const accessPages = document.getElementById("access-pages")!;
@@ -76,6 +78,7 @@ function selectPanel(name: Panel, focus = false) {
   }
   accessPages.hidden = name !== "access" && name !== "tokens";
   offline.hidden = accessPages.hidden || status.dataset.state === "connected";
+  historyPanel.setActive(name === "history");
 }
 
 panels.forEach((name, index) => {
@@ -151,6 +154,7 @@ function render(result: SettingsStatus): void {
   pair.disabled = !ready || document.hidden;
   if (result.paired) {
     document.getElementById("paired-address")!.textContent = "127.0.0.1:" + result.port;
+    historyPanel.sync(result.historyRetention);
     void refreshGrants();
   } else if (currentPanel !== "access") selectPanel("access");
   review.hidden = !result.paired;
@@ -290,6 +294,10 @@ async function send(action: SettingsAction): Promise<void> {
         "Retrying automatically. If the problem continues, reload the extension.");
       else if (action.type === "pair") showError("配对未完成。请确认本机服务正在运行，再次点击允许配对。",
         "Pairing failed. Check that the local service is running, then click Allow pairing again.");
+      else if (action.type === "confirmation" || action.type === "confirmation.reset") {
+        showError("操作确认设置未能保存。请检查邮件权限和本机存储空间后重试。",
+          "Couldn’t save approvals. Check mail permissions and free space, then try again.");
+      }
       else showError("无法更新连接设置，请重新打开此页面或重新加载扩展。",
         "Could not update connection settings. Reopen this page or reload the extension.");
     }
@@ -330,5 +338,8 @@ function refresh() {
   else void send({ type: "status" });
 }
 document.addEventListener("visibilitychange", refresh);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && currentPanel === "history") void historyPanel.refresh();
+});
 setInterval(refresh, 2000);
 void send({ type: "status" });

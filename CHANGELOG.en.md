@@ -2,6 +2,12 @@
 
 [简体中文](CHANGELOG.md) | **English**
 
+## 1.2.4
+
+- **Approvals** replaces **Deletion confirmations**. All 10 actions have independent settings and ask before running by default. Upgrades preserve the three existing deletion settings. Sending still requires a separate request.
+- Added **Back to settings** on the review page and updated the Chinese and English wording on both pages.
+- Added a local **Activity log** with search and status filters. The default retention period is 90 days. You can keep entries indefinitely, choose 30 days, 7 days or 24 hours, or turn logging off. Turning it off clears the visible log. Status checks and duplicate prevention still use the 24-hour receipts.
+
 ## 1.2.3
 
 - Open the full settings from the **Options** or **Preferences** tab in the Add-ons Manager. Select **Open in new tab** for a separate view.

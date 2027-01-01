@@ -293,6 +293,24 @@ async function checkMail(port: number, token: string, version: string,
   assert.deepEqual(mark.results, ["updated"]);
   assert.equal((await current()).read, !original.read);
 
+  control.toggleReview("auto-mark");
+  await waitFor(() => control.ready("auto-mark"), "allow automatic read-state changes");
+  const markId = randomUUID();
+  const automatic = await call("mail_mark_read", { operationId: markId, refs: [(await current()).ref], read: original.read });
+  assert.equal(automatic.state, "running");
+  await waitFor(async () => {
+    const receipt = await call("mail_operation_status", { operationId: markId });
+    return receipt.state === "completed";
+  }, "automatic read-state change");
+  assert.equal((await current()).read, original.read);
+  assert(control.ready("auto-mark"));
+  control.toggleReview("ask-mark");
+  await waitFor(() => control.ready("ask-mark"), "restore read-state confirmation");
+  await review("mail_mark_read", "mark", {
+    refs: [(await current()).ref], read: !original.read,
+  }, "reject", async () => assert.equal((await current()).read, original.read));
+  assert.equal((await current()).read, original.read);
+
   const { tags } = commands["tags.list"].output.parse(await call("mail_list_tags"));
   const tag = tags.find(({ key }) => !original.tags?.includes(key));
   assert(tag, "Expected at least one unused Thunderbird tag");
@@ -441,8 +459,13 @@ async function smoke(dir: string, smtp: ReturnType<typeof smtpSink>) {
       console.log("AI quick setup verified mail_status through the registered stdio helper");
       await checkMail(bridge.port, token, capabilities.browserVersion, control, downloadDir, smtp, () => seedMail(true));
 
+      await waitFor(control.backToSettings(), "navigate from review back to settings");
+      console.log("Verified navigation from review back to settings");
       control.disconnect();
-      await waitFor(() => !bridge.status().connected, "disconnect via options page");
+      await waitFor(() => {
+        control.checkError();
+        return !bridge.status().connected;
+      }, "activity log and disconnect via options page");
       await command("Addon:Uninstall", { id });
       console.log("Isolated options page paired and disconnected successfully");
     } finally {

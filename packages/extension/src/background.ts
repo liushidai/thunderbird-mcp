@@ -106,7 +106,7 @@ function permissionsChanged({ permissions }: { permissions?: string[] }) {
 messenger.permissions.onAdded.addListener(permissionsChanged);
 messenger.permissions.onRemoved.addListener(change => {
   permissionsChanged(change);
-  void confirmations.revoke(change.permissions ?? []).catch(() => console.error("请检查删除确认设置。"));
+  void confirmations.revoke(change.permissions ?? []).catch(() => console.error("请检查操作确认设置。"));
 });
 
 async function handle(action: SettingsAction): Promise<SettingsStatus> {
@@ -137,8 +137,10 @@ async function handle(action: SettingsAction): Promise<SettingsStatus> {
       if (pairing) client.connect(pairing);
       break;
     case "confirmation":
+    case "confirmation.reset":
       if (!pairing) throw new Error("请先配对");
-      await confirmations.set(action.kind, action.required);
+      if (action.type === "confirmation.reset") await confirmations.reset();
+      else await confirmations.set(action.kind, action.required);
       break;
   }
 
@@ -146,13 +148,18 @@ async function handle(action: SettingsAction): Promise<SettingsStatus> {
   const port = pairing?.port ?? (discovery?.state === "ready" ? discovery.port : DEFAULT_PORT);
   return { port, paired: !!pairing, discovery: pairing ? undefined : discovery?.state ?? "searching",
     needsNewConsent, state: client.state,
-    confirmations: confirmations.current(), accessRevision: client.accessRevision };
+    confirmations: confirmations.current(), accessRevision: client.accessRevision,
+    historyRetention: pairing ? operations.historyRetention : undefined };
 }
 
 // Serialize startup and changes from multiple settings tabs.
 let queue = initialize().catch(() => {
   console.error("Thunder MCP 无法载入本地配置，请重新加载扩展。");
 });
+// Enforce retention even if nobody opens the activity tab or sends a request.
+const prune = () => void operations.prune().catch(() => console.error("无法清理过期的操作记录。"));
+void queue.then(prune);
+setInterval(prune, 60 * 60_000);
 runtime.onMessage.addListener((message, sender) => {
   if (sender.id !== runtime.id || (sender.frameId ?? 0) !== 0 || !message) return;
   if (message.type === "review.list" || message.type === "review.decide") {
@@ -163,6 +170,13 @@ runtime.onMessage.addListener((message, sender) => {
     return operations.decide(reviewId, decision).then(() => ({ submitted: true }));
   }
   if (sender.url !== runtime.getURL(OPTIONS_PAGE)) return;
+  if (message.type === "history.list" || message.type === "history.retention") {
+    // The local journal remains available when the paired service is offline.
+    return queue.then(() => {
+      if (!pairing) throw new Error("请先配对");
+      return operations.history(message);
+    });
+  }
   if (message.type === "access") {
     const result = queue.then(async () => {
       if (!pairing || client?.state !== "connected") return { ok: false, code: "UNAVAILABLE" } as const;

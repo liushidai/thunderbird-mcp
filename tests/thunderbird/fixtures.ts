@@ -141,16 +141,49 @@ export function makeDriver(dir: string, xpi: string, url: string, port: number, 
       const el = (id) => document.getElementById(id);
       control.onmessage = async ({data}) => {
         try {
-          if (data === "direct" || data === "restore") {
-            const required = data === "restore";
-            const status = await messenger.runtime.sendMessage({ type: "confirmation", kind: "delete", required });
-            if (status.confirmations.delete !== required || !status.confirmations.trash || !status.confirmations.emptyTrash) {
-              throw new Error("Expected an independent deletion confirmation setting");
+          if (["direct", "restore", "auto-mark", "ask-mark"].includes(data)) {
+            const kind = data.endsWith("-mark") ? "mark" : "delete";
+            const required = data === "restore" || data === "ask-mark";
+            const status = await messenger.runtime.sendMessage({ type: "confirmation", kind, required });
+            const choices = Object.entries(status.confirmations);
+            if (choices.length !== 10 || choices.some(([key, value]) => value !== (key === kind ? required : true))) {
+              throw new Error("Expected independent confirmation settings");
             }
             control.send(data);
             return;
           }
           if (data !== "disconnect") return;
+          el("tab-history").click();
+          const { items: entries, retention } = await messenger.runtime.sendMessage({ type: "history.list", search: "Delete permanently" });
+          if (retention !== 90) throw new Error("Unexpected default retention");
+          const deleted = (mode, count) => entries.some(entry => entry.kind === "delete" &&
+            entry.mode === mode && entry.state === "completed" && entry.total === count && entry.succeeded === count);
+          if (!Array.isArray(entries) || !deleted("manual", 2) || !deleted("automatic", 1)) {
+            throw new Error("Missing manual or automatic deletion in the activity log");
+          }
+          const list = el("history-list");
+          for (let i = 0; i < 5 && !list.querySelector("details"); i++) {
+            await new Promise(resolve => setTimeout(resolve, 50));
+          }
+          if (el("view-history").hidden || !list.querySelector("details")?.getBoundingClientRect().height) {
+            throw new Error("Activity log did not render");
+          }
+          // Match only synthetic fixtures and known credential shapes. Never forward the log.
+          const fields = ["clientId", "created", "kind", "mode", "operationId", "state", "succeeded", "total"];
+          const sensitive = /@|Remove A|Direct action|Smoke plain|Local smoke draft|bluepine731|LoopbackTestBody891|SyntheticReply378|[a-f0-9]{64}/i;
+          if (entries.some(entry => Object.keys(entry).some(key => !fields.includes(key))) ||
+              sensitive.test(JSON.stringify(entries)) || sensitive.test(list.textContent)) {
+            throw new Error("Unexpected private data in the activity log");
+          }
+          const keep = el("history-retention");
+          if (keep.value !== "90" || keep.disabled || keep.options.length !== 6) throw new Error("Missing retention choices");
+          keep.value = "0";
+          keep.dispatchEvent(new Event("change"));
+          if (keep.value !== "90") throw new Error("Synthetic retention change accepted");
+          const changed = await messenger.runtime.sendMessage({type:"history.retention", previous:90, retention:0});
+          if (changed.retention || changed.total || changed.items.length) throw new Error("Logging not disabled");
+          const resumed = await messenger.runtime.sendMessage({type:"history.retention", previous:0, retention:"forever"});
+          if (resumed.retention !== "forever" || resumed.total) throw new Error("Old entries restored on re-enable");
           // This temporary profile contains only synthetic, already saved drafts.
           for (const tab of await messenger.tabs.query({type: "messageCompose"})) {
             await messenger.tabs.remove(tab.id);
@@ -206,7 +239,7 @@ export function makeDriver(dir: string, xpi: string, url: string, port: number, 
                   el("language").textContent !== "English") throw new Error("Expected Chinese on a fresh profile");
               el("language").click();
               if (document.documentElement.lang !== "en" || el("pair").textContent !== "Allow pairing" ||
-                  !document.title.includes("Local connection") || el("status").textContent !== "Ready to pair" ||
+                  !document.title.includes("Settings") || el("status").textContent !== "Ready to pair" ||
                   !el("open-in-tab").textContent.includes("Open in new tab") ||
                   el("client-list").getAttribute("aria-label") !== "Select a client" ||
                   !el("client-id").placeholder.includes("e.g.")) throw new Error("English pairing UI is incomplete");
@@ -225,7 +258,8 @@ export function makeDriver(dir: string, xpi: string, url: string, port: number, 
             clearInterval(poll);
             if (!el("endpoint").textContent.endsWith(":${port}/mcp") ||
                 !el("setup-preview").textContent.includes("<TOKEN>") || window.top !== window ||
-                !el("confirmation-status-delete").textContent.includes("每批确认")) {
+                document.querySelectorAll(".confirmation-rule").length !== 10 ||
+                !el("confirmation-status-delete").textContent.includes("执行前询问")) {
               control.send("error: Invalid access panel or default deletion policy");
               return;
             }
@@ -266,7 +300,7 @@ export function makeDriver(dir: string, xpi: string, url: string, port: number, 
             if (el("status").textContent !== "Connected" || el("toggle-access").textContent !== "Pause access" ||
                 el("setup-preview").textContent !== preview || el("toggle-token").textContent !== "Disable token" ||
                 !el("setup-prompt").textContent.includes("global MCP settings for all projects") ||
-                !el("confirmation-status-delete").textContent.includes("Ask for each batch") ||
+                !el("confirmation-status-delete").textContent.includes("Ask before running") ||
                 /[\u4e00-\u9fff]/.test(el("actions").textContent)) {
               control.send("error: Incomplete translation or changed client settings");
               return;
@@ -289,6 +323,10 @@ export function makeDriver(dir: string, xpi: string, url: string, port: number, 
       control.onopen = () => control.send("review");
       control.onmessage = async ({data}) => {
         try {
+          if (data === "back-to-settings") {
+            document.getElementById("back-to-settings").click();
+            return;
+          }
           const { operationId, kind, decision } = JSON.parse(data);
           const list = await messenger.runtime.sendMessage({ type: "review.list" });
           const item = list[0];
@@ -296,13 +334,20 @@ export function makeDriver(dir: string, xpi: string, url: string, port: number, 
             throw new Error("Expected one pending review for the requested operation");
           }
           const el = id => document.getElementById(id);
+          const back = el("back-to-settings");
+          const linksToSettings = label => back?.href === messenger.runtime.getURL("options/index.html") &&
+            back.textContent.trim() === label && back.getBoundingClientRect().width > 0;
+          if (await messenger.runtime.sendMessage({ type: "history.list" }) != null) {
+            throw new Error("Review tab obtained settings-only operation history");
+          }
           if (document.documentElement.lang !== "en" || el("reject").textContent !== "Reject" ||
+              !linksToSettings("Back to settings") ||
               /[\u4e00-\u9fff]/.test(el("title").textContent + el("notice").textContent)) {
             throw new Error("Review did not inherit the selected language");
           }
           const approvalBlocked = el("approve").disabled;
           el("language").click();
-          if (el("reject").textContent !== "拒绝" || el("operation").textContent !== operationId ||
+          if (el("reject").textContent !== "拒绝" || !linksToSettings("返回设置") || el("operation").textContent !== operationId ||
               el("approve").disabled !== approvalBlocked) throw new Error("Changing language affected a review");
           if (kind === "delete" || kind === "emptyTrash") {
             if (kind === "emptyTrash" && (item.messages.length !== Math.min(20, item.total) ||
@@ -343,8 +388,11 @@ export function makeDriver(dir: string, xpi: string, url: string, port: number, 
 export function fixtureControl() {
   const path = "/" + randomUUID();
   let state = "";
-  let standalone = false;
+  let settingsOpened = 0;
   let reviewer: ServerWebSocket<unknown> | undefined;
+  function checkError() {
+    if (state.startsWith("error:")) throw new Error(state);
+  }
   const server = Bun.serve({
     hostname: "127.0.0.1", port: 0, development: false,
     fetch(request, listener) {
@@ -355,7 +403,7 @@ export function fixtureControl() {
     websocket: {
       maxPayloadLength: 1024,
       message(ws, data) {
-        if (String(data) === "standalone") { standalone = true; return; }
+        if (String(data) === "standalone") { settingsOpened++; return; }
         state = String(data);
         if (state === "paired") ws.subscribe("options");
         if (state === "review") reviewer = ws;
@@ -364,15 +412,26 @@ export function fixtureControl() {
   });
   return {
     url: `ws://127.0.0.1:${server.port}${path}`,
-    ready(expected: "seeded" | "delivered" | "offline" | "paired" | "review" | "direct" | "restore" | `submitted:${string}`) {
-      if (state.startsWith("error:")) throw new Error(state);
-      return state === expected && (expected !== "paired" || standalone);
+    checkError,
+    ready(expected: "seeded" | "delivered" | "offline" | "paired" | "review" | "direct" | "restore" |
+      "auto-mark" | "ask-mark" | `submitted:${string}`) {
+      checkError();
+      return state === expected && (expected !== "paired" || settingsOpened > 0);
+    },
+    backToSettings() {
+      assert(reviewer, "Expected a review page");
+      const before = settingsOpened;
+      reviewer.send("back-to-settings");
+      return () => {
+        checkError();
+        return settingsOpened > before;
+      };
     },
     decide(operationId: string, kind: string, decision: "approve" | "reject") {
       assert(reviewer, "Expected an open review page");
       reviewer.send(JSON.stringify({ operationId, kind, decision }));
     },
-    toggleReview: (mode: "direct" | "restore") => server.publish("options", mode),
+    toggleReview: (mode: "direct" | "restore" | "auto-mark" | "ask-mark") => server.publish("options", mode),
     disconnect: () => server.publish("options", "disconnect"),
     stop: () => server.stop(true),
   };

@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
-import type { ReviewAction, ReviewItem } from "../src/review";
+import { REVIEW_PAGE, type ReviewAction, type ReviewItem } from "../src/review";
+import { defaultConfirmations } from "../src/confirmation";
 import manifest from "../manifest.json";
-import { OPTIONAL_PERMISSIONS, type SettingsAction, type SettingsStatus } from "../src/settings";
+import { OPTIONAL_PERMISSIONS, OPTIONS_PAGE, type SettingsAction, type SettingsStatus } from "../src/settings";
 
 async function bundle(page: string) {
   const build = await Bun.build({
@@ -13,6 +14,17 @@ async function bundle(page: string) {
   return build.outputs[0]!.text();
 }
 const script = await bundle("review");
+
+test("the review header always links to settings in the same tab, even without pending requests", async () => {
+  const html = await Bun.file(join(import.meta.dir, "../src/ui", REVIEW_PAGE)).text();
+  const header = html.match(/<header>([\s\S]*?)<\/header>/)?.[1] ?? "";
+  const link = header.match(/<a\b[^>]*id="back-to-settings"[^>]*>[\s\S]*?<\/a>/)?.[0] ?? "";
+  const href = link.match(/href="([^"]+)"/)?.[1];
+  const origin = "moz-extension://fixture/";
+  expect(new URL(href ?? "", origin + REVIEW_PAGE).href).toBe(origin + OPTIONS_PAGE);
+  expect(link).not.toMatch(/\s(?:hidden|target|onclick)\b/);
+  expect(link).toContain('data-en="Back to settings">返回设置');
+});
 
 // No browser or real mailbox involved. Only the two extension tabs' event surface is modeled.
 class Element {
@@ -79,7 +91,8 @@ function fakeWindow(language?: string) {
   return window;
 }
 
-async function fixture(expiresAt: number, overrides: Partial<ReviewItem> = {}, more: Partial<ReviewItem>[] = [], language?: string) {
+async function fixture(expiresAt: number, overrides: Partial<ReviewItem> = {}, more: Partial<ReviewItem>[] = [],
+  language?: string, empty = false) {
   const item: ReviewItem = {
     reviewId: "private-id", clientId: "client", kind: "trash",
     operationId: "public-id", accountName: "test", folderName: "Inbox",
@@ -91,7 +104,8 @@ async function fixture(expiresAt: number, overrides: Partial<ReviewItem> = {}, m
   const { document, node } = fakeDocument();
   const messenger = { runtime: { async sendMessage(action: ReviewAction) {
     sent.push(action);
-    return action.type === "review.list" ? [item, ...more.map(extra => ({ ...item, ...extra }))] : { submitted: true };
+    if (action.type === "review.list") return empty ? [] : [item, ...more.map(extra => ({ ...item, ...extra }))];
+    return { submitted: true };
   } } };
   const window = fakeWindow(language);
   const userActivation = { isActive: true };
@@ -101,6 +115,32 @@ async function fixture(expiresAt: number, overrides: Partial<ReviewItem> = {}, m
   await Bun.sleep(0);
   return { node, sent, userActivation, document, window };
 }
+
+test("an empty review explains where new requests appear and never offers a decision", async () => {
+  const { node, sent } = await fixture(0, {}, [], "zh-CN", true);
+  expect(node("status-panel").dataset.state).toBe("empty");
+  expect(node("status-detail").textContent).toContain("自动打开");
+  expect(node("review").hidden).toBe(true);
+  expect(node("pending-note").hidden).toBe(true);
+  node("language").listeners.click!({});
+  expect(node("status").textContent).toBe("No requests to review");
+  expect(sent).toEqual([{ type: "review.list" }]);
+});
+
+test("saving a draft explains the separate send request without promising another prompt", async () => {
+  const { node } = await fixture(Date.now() + 60_000, { kind: "reply",
+    compose: { from: "from@example.invalid", to: ["to@example.invalid"], cc: [], subject: "reply", body: "ok" } });
+  expect(node("approve").textContent).toBe("保存回复草稿");
+  expect(node("notice").textContent).toContain("必须另发请求");
+  expect(node("messages-heading").textContent).toBe("原邮件");
+  node("language").listeners.click!({});
+  expect(node("notice").textContent).toContain("request sending separately");
+  node("reject").listeners.click!({ isTrusted: true });
+  await Bun.sleep(0);
+  expect(node("status-panel").dataset.state).toBe("rejected");
+  expect(node("operation").textContent).toBe("");
+  expect(node("body").textContent).not.toContain("ok");
+});
 
 test("review uses the saved locale, keeps mail intact and never approves on a language change", async () => {
   const { node, sent, document, window } = await fixture(Date.now() + 60_000, {
@@ -141,6 +181,9 @@ test("approval requires a visible, activated tab and a genuine click; no headers
 
 test("expired reviews disable decisions", async () => {
   const { node, sent } = await fixture(Date.now() - 1);
+  expect(node("timer").textContent).toBe("已过期");
+  expect(node("expiry").hidden).toBe(false);
+  expect(node("reject").disabled).toBe(true);
   expect(node("approve").disabled).toBe(true);
   node("approve").listeners.click!({ isTrusted: true });
   expect(sent).toHaveLength(1);
@@ -183,7 +226,7 @@ test("sending needs a complete preview and separate acknowledgement, even with a
   const expires = Date.now() + 60_000;
   const incomplete = await fixture(expires, { kind: "send" });
   incomplete.node("confirm-send").checked = true;
-  incomplete.node("confirm-send").listeners.change!({});
+  incomplete.node("confirm-send").listeners.change!({ isTrusted: true });
   expect(incomplete.node("approve").disabled).toBe(true);
 
   const compose = {
@@ -199,7 +242,11 @@ test("sending needs a complete preview and separate acknowledgement, even with a
   node("approve").listeners.click!({ isTrusted: true });
   expect(sent).toHaveLength(1);
   node("confirm-send").checked = true;
-  node("confirm-send").listeners.change!({});
+  node("confirm-send").listeners.change!({ isTrusted: false });
+  expect(node("approve").disabled).toBe(true);
+  expect(node("confirm-send").checked).toBe(false);
+  node("confirm-send").checked = true;
+  node("confirm-send").listeners.change!({ isTrusted: true });
   expect(node("approve").disabled).toBe(false);
   node("approve").listeners.click!({ isTrusted: true });
   expect(sent[1]).toEqual({ type: "review.decide", decision: "approve", reviewId: "private-id" });
@@ -305,7 +352,7 @@ test("automatic discovery can pair only through one trusted foreground click wit
   const actions: SettingsAction[] = [];
   const response: SettingsStatus = {
     paired: false, state: "disconnected", needsNewConsent: false, discovery: "searching", port: 43210,
-    confirmations: { trash: true, delete: true, emptyTrash: true },
+    confirmations: defaultConfirmations(),
   };
   const complete = Promise.withResolvers<void>();
   let unavailable = false;

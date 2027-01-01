@@ -144,6 +144,26 @@ test("restoring review during the last header lookup prevents a native move to T
   expect(f.calls).toBeEmpty();
 });
 
+test("restoring approval while reading the latest header blocks mark and tag writes", async () => {
+  for (const kind of ["mark", "tags"]) {
+    const f = fixture();
+    const ref = f.add(1);
+    const plan = await (kind === "mark" ? f.mark(ref, true) : f.tags(ref, ["urgent"], ["later"]));
+    await plan.validate();
+    const get = f.api.messages.get;
+    let stopped = false;
+    f.api.messages.get = async id => {
+      const header = await get(id);
+      stopped = true;
+      return header;
+    };
+    expect(await plan.run(0, () => stopped)).toBe("not_attempted");
+    expect(stopped).toBe(true);
+    expect(f.calls).toBeEmpty();
+    expect(f.messages.get(1)).toMatchObject({ read: false, tags: ["keep", "later"] });
+  }
+});
+
 test("reject missing permissions, non-removable sources and unavailable or ambiguous trash", async () => {
   const { add, plan, access, folders, calls } = fixture();
   const ref = add(1);

@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title data-en="Thunder MCP · Local connection">Thunder MCP · 本机连接</title>
+    <title data-en="Thunder MCP · Settings">Thunder MCP · 设置</title>
     <link rel="stylesheet" href="style.css" />
     <script defer src="index.js"></script>
   </head>
@@ -27,8 +27,11 @@
       <symbol id="i-plug" viewBox="0 0 24 24">
         <path d="m13 3 8 8m-6-6 3-3m1 7 3-3M14 4l-4 4a3 3 0 0 0 0 4l2 2a3 3 0 0 0 4 0l4-4M2 22l5-5m-3-3 6 6m-4-4 3-3m-1 5 3-3"/>
       </symbol>
-      <symbol id="i-trash" viewBox="0 0 24 24">
-        <path d="M3 6h18M9 6V3h6v3M5 6l1 14q0 1 1 1h10q1 0 1-1l1-14M10 10v7m4-7v7"/>
+      <symbol id="i-approval" viewBox="0 0 24 24">
+        <path d="M9 5H5v16h14V5h-4M9 13l2 2 4-5"/><rect x="9" y="3" width="6" height="4" rx="1"/>
+      </symbol>
+      <symbol id="i-history" viewBox="0 0 24 24">
+        <path d="M3 4v5h5M3.6 8.6a9 9 0 1 1-.2 6M12 7v5l3 2"/>
       </symbol>
       <symbol id="i-info" viewBox="0 0 24 24">
         <circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.3"/>
@@ -75,7 +78,10 @@
             <svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg> <span data-en="Mail permissions">邮件权限</span>
           </button>
           <button type="button" role="tab" id="tab-confirmation" aria-controls="view-confirmation" aria-selected="false" tabindex="-1">
-            <svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg> <span data-en="Deletion confirmations">删除确认</span>
+            <svg class="icon" aria-hidden="true"><use href="#i-approval"/></svg> <span data-en="Approvals">操作确认</span>
+          </button>
+          <button type="button" role="tab" id="tab-history" aria-controls="view-history" aria-selected="false" tabindex="-1">
+            <svg class="icon" aria-hidden="true"><use href="#i-history"/></svg> <span data-en="Activity log">操作日志</span>
           </button>
           <button type="button" role="tab" id="tab-connection" aria-controls="view-connection" aria-selected="false" tabindex="-1">
             <svg class="icon" aria-hidden="true"><use href="#i-server"/></svg> <span data-en="Local service">本机服务</span>
@@ -232,7 +238,7 @@
                   </div>
                   <div class="field">
                     <label class="consent"><input type="checkbox" id="client-writes" /><b data-en="Allow changes">允许修改</b></label>
-                    <p class="note" data-en="Mail permissions still apply. If you turn off deletion confirmations, this client can delete mail without asking.">仍需在「邮件权限」中授权具体操作。关闭删除确认后，客户端可直接执行对应删除操作。</p>
+                    <p class="note" data-en="Mail permissions still apply. In Approvals, check which actions this client can perform without asking, especially sending and deleting mail.">客户端只能使用已开启的邮件权限。请到「操作确认」检查哪些操作可以自动执行，尤其是发送和删除邮件。</p>
                   </div>
                   <div class="editor-actions">
                     <button type="button" class="primary" id="save-client" data-en="Save">保存</button>
@@ -246,7 +252,7 @@
         <div id="view-permissions" role="tabpanel" aria-labelledby="tab-permissions" hidden>
           <section class="card narrow">
             <h2 data-en="Mail permissions">邮件权限</h2>
-            <p class="note intro" data-en="These permissions apply to all clients allowed to make changes. Reading and downloading attachments are already available for authorized accounts.">以下权限对所有允许修改的客户端生效。已授权的账户默认可读取邮件和下载附件。</p>
+            <p class="note intro" data-en="Choose what clients with write access can do. By default, Thunderbird asks before making changes. Use Approvals to change when it asks.">选择允许客户端执行的操作。开启权限后，Thunderbird 默认仍会请你确认。你可以在「操作确认」中调整。</p>
             <div class="grant permission-row">
               <div>
                 <b id="move-label" data-en="Move messages">移动邮件</b>
@@ -283,7 +289,7 @@
             <div class="grant permission-row">
               <div>
                 <b id="send-label" data-en="Send messages">发送邮件</b>
-                <p id="send-help" class="note" data-en="Review recipients and content before every send.">每次发送前都要核对收件人和正文。</p>
+                <p id="send-help" class="note" data-en="Send a saved draft. By default you check the recipients and message first.">允许发送已保存的草稿。默认会先请你核对收件人和正文。</p>
               </div>
               <div class="switch-group">
                 <span id="send-status" data-en="Checking…">检查中…</span>
@@ -302,11 +308,62 @@
                   aria-labelledby="delete-label" aria-describedby="delete-help delete-status" disabled></button>
               </div>
             </div>
-            <button type="button" class="link shortcut" id="go-confirmation" data-en="Manage deletion confirmations →">设置删除确认 →</button>
+            <button type="button" class="link shortcut" id="go-confirmation" data-en="Choose which actions require approval →">设置哪些操作需要确认 →</button>
           </section>
         </div>
         <div id="view-confirmation" role="tabpanel" aria-labelledby="tab-confirmation" hidden>
           <section id="confirmations" class="card narrow"></section>
+        </div>
+        <div id="view-history" role="tabpanel" aria-labelledby="tab-history" hidden>
+          <section class="card history" aria-labelledby="history-heading">
+            <div class="row card-title">
+              <h2 id="history-heading">
+                <span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-history"/></svg></span>
+                <span data-en="Activity log">操作日志</span><span class="count" id="history-count"></span>
+              </h2>
+              <button type="button" class="quiet compact" id="history-refresh">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 4v6h-6M21 10a9 9 0 1 0-.6 6"/></svg>
+                <span data-en="Refresh">刷新</span>
+              </button>
+            </div>
+            <p class="note intro" data-en="See what clients requested and how each request ended. Logs stay on this device and exclude mail content, reads and downloads.">查看客户端请求的邮件操作和执行结果。日志只保存在本机，不包含邮件内容、阅读记录或附件下载记录。</p>
+            <div class="history-retention">
+              <div>
+                <label for="history-retention" data-en="Keep activity for">日志保留时间</label>
+                <p class="note" id="history-retention-help" data-en="Older entries are removed automatically.">超过保留时间的记录会自动清除。</p>
+              </div>
+              <select id="history-retention" disabled aria-describedby="history-retention-help">
+                <option value="forever" data-en="Indefinitely">长期保留</option>
+                <option value="90" selected data-en="90 days (default)">90 天（默认）</option>
+                <option value="30" data-en="30 days">30 天</option>
+                <option value="7" data-en="7 days">7 天</option>
+                <option value="1" data-en="24 hours">24 小时</option>
+                <option value="0" data-en="Off">关闭日志</option>
+              </select>
+            </div>
+            <div class="history-filters" id="history-filters">
+              <input type="text" id="history-search" autocomplete="off" spellcheck="false" maxlength="128"
+                aria-label="搜索操作、客户端或操作编号" data-en-aria-label="Search actions, clients or operation IDs"
+                placeholder="搜索操作、客户端或操作编号" data-en-placeholder="Search actions, clients or operation IDs" />
+              <select id="history-state" aria-label="按状态筛选" data-en-aria-label="Filter by status">
+                <option value="" data-en="All statuses">全部状态</option>
+              </select>
+            </div>
+            <p id="history-message" role="status"></p>
+            <div id="history-results" hidden>
+              <div class="history-grid history-labels" aria-hidden="true">
+                <span data-en="Action">操作</span><span data-en="Client">客户端</span>
+                <span data-en="Approval">确认方式</span><span data-en="Status">状态</span>
+                <span data-en="Requested">请求时间</span>
+              </div>
+              <div id="history-list"></div>
+              <div id="history-pages" hidden>
+                <button class="quiet compact" type="button" id="history-prev" data-en="Previous">上一页</button>
+                <span class="note" id="history-page" role="status"></span>
+                <button class="quiet compact" type="button" id="history-next" data-en="Next">下一页</button>
+              </div>
+            </div>
+          </section>
         </div>
         <div id="view-connection" role="tabpanel" aria-labelledby="tab-connection" hidden>
           <section class="card narrow service-card">

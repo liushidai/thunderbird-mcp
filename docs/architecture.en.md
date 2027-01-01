@@ -29,7 +29,7 @@ flowchart TB
     B --> J["Pending operations and results"]
     J --> U["Local review page"]
     U -->|User approval| E["Recheck the plan and permissions"]
-    J -->|Deletion with confirmation off| E
+    J -->|Automatic action| E
     E --> F["MailExtension APIs"]
     R --> F
     E --> J
@@ -55,10 +55,10 @@ packages/
 │   ├── manifest.json           Manifest V2 persistent background page and optional permissions
 │   ├── src/
 │   │   ├── background.ts       Pairing recovery and local UI messages
-│   │   ├── confirmation.ts     Local confirmation settings for three deletion actions
+│   │   ├── confirmation.ts     Approval rules and permission checks for 10 actions
 │   │   ├── bridge/             WebSocket client and request dispatch
 │   │   ├── mail/               Accounts, queries, references, attachments, moves, deletion and composition
-│   │   ├── operations/         Pending plans, serial execution, deduplication and receipts
+│   │   ├── operations/         Pending plans, serial execution, receipts, deduplication and activity logs
 │   │   └── ui/                 Settings and local review pages
 │   └── tests/                  Isolated extension tests
 └── protocol/src/
@@ -89,8 +89,8 @@ The dependency graph is `server → protocol ← extension`. Neither side import
 - The HTTP server listens only on the IPv4 loopback interface. It checks the host, port, path, request size and Bearer credentials. It rejects requests with a web page origin or URL query parameters. Local transport uses no TLS. Keep the listener off the LAN and the public internet.
 - The extension uses a separate pairing key. The HMAC-SHA256 handshake proof covers the nonces, role, extension version, protocol version and Thunderbird version. After the first successful authentication, the server records the extension’s origin. Another profile cannot replace an active extension connection.
 - The server derives `clientId` and `accountIds` from the token. Clients cannot supply their own values. The configuration can limit which accounts the primary token can access. By default, the server hides tools that modify mail from additional clients. Sessions that share a token share a client identity.
-- The pairing key and server credentials reside in a private directory for the local user. The extension keeps pairing settings and time-limited operation records in `storage.local`. Logs exclude mail and credentials. The bridge processes message bodies and previews temporarily in memory. Explicit downloads, saved drafts and mail remain in their respective storage locations.
-- The extension requires `accountsRead`, `messagesRead`, `nativeMessaging`, local storage and loopback access. Optional permissions cover moving messages (`messagesMove`), changing read status and tags (`messagesUpdate`), permanent deletion and emptying Trash (`messagesDelete`), saving drafts (`compose` and `compose.save`) and sending mail (`compose.send`). Permanent deletion is disabled by default and requires a separate grant from moving messages. Only the three deletion actions described below support turning off confirmation.
+- The pairing key and server credentials reside in a private directory for the local user. The extension keeps pairing settings, approval rules, receipts and the activity log in `storage.local`. Logs exclude mail content and credentials. The bridge processes message bodies and previews temporarily in memory. Explicit downloads, saved drafts and mail remain in their respective storage locations.
+- The extension requires `accountsRead`, `messagesRead`, `nativeMessaging`, local storage and loopback access. Optional permissions cover moving messages (`messagesMove`), changing read status and tags (`messagesUpdate`), permanent deletion and emptying Trash (`messagesDelete`) and saving drafts (`compose` and `compose.save`). Sending also requires `compose.send`. Permanent deletion is disabled by default and requires a separate grant from moving messages.
 
 ### Pairing and access management
 
@@ -117,7 +117,7 @@ Access updates include a revision to prevent stale settings pages from overwriti
 
 ### Bridge protocol v6
 
-Version 1.2.3 keeps bridge protocol v6 from 1.1.0. One-click pairing leaves MCP tools, receipts and default permissions unchanged. The bridge protocol version is independent of the transport used by MCP clients.
+Version 1.2.4 keeps bridge protocol v6 from 1.1.0 and 1.2.3. One-click pairing leaves MCP tools, receipts and default permissions unchanged. The bridge protocol version is independent of the transport used by MCP clients.
 
 ```mermaid
 sequenceDiagram
@@ -150,11 +150,19 @@ Heartbeats run every 10 seconds. After a disconnect, the extension uses exponent
 5. [Thunderbird message IDs](https://webextension-api.thunderbird.net/en/mv2/messages.html) can become invalid after a move or restart. A move may produce only a copy. The extension checks the move event and both folder locations to distinguish a completed move, a copy alone and an unknown outcome.
 6. The [Compose API](https://webextension-api.thunderbird.net/en/mv2/compose.html) creates plain-text drafts and native replies. A client can send only an unchanged draft that it created on the same connection and that remains open in Thunderbird. The extension keeps up to 32 verification records, each valid for 30 minutes. It checks the sender identity, recipients, body and attachments before sending, consumes the single-use record and checks again in Thunderbird’s pre-send event. Users must review and send drafts manually if they have attachments, special recipients, encryption settings or user edits.
 
-### Deletion confirmations
+### Approvals
 
-Moving messages to Trash, permanently deleting messages and emptying Trash each have an independent confirmation setting. All three default to reviewing every batch. Only the local user can disable a confirmation in the extension settings after reading the warning and acknowledging the risk. The extension stores the choice in `storage.local` and applies it to all authorized clients. Pending requests still require a decision. New requests for that action enter `running` without review. Permission, scope, duplicate and snapshot checks still apply. Other changes and sending always require review.
+The extension stores separate approval settings for moves, archiving, read status, tags, new drafts, reply drafts, sending, moving to Trash, permanent deletion and emptying Trash. All 10 default to asking first. Upgrades preserve the three existing choices in `deletionConfirmations`. The other seven actions still require approval by default.
 
-The queue checks the confirmation setting before starting each item. Restoring confirmation stops further automatic execution for that action. It cannot recall an operation already dispatched. Revoking `messagesMove` restores confirmation for moves to Trash. Revoking `messagesDelete` restores confirmation for permanent deletion and emptying Trash. Unpairing restores all defaults.
+Only the local user can make an action automatic after granting the necessary permissions, reading the warning and acknowledging the risk. The setting applies to every authorized client. Automatic actions skip the review page but still require permission, account scope, duplicate and snapshot checks. Drafting and sending use separate operation IDs and approval settings.
+
+Pending requests still need a decision. The queue rechecks eligibility before each automatic write. Restoring approval or revoking a required permission stops subsequent automatic writes for the affected actions. It cannot undo a write already dispatched. Revoking permissions restores approval for the affected actions. Unpairing restores all defaults.
+
+### Activity log and receipts
+
+- `operationJournal` keeps request digests and receipts for 24 hours for `mail_operation_status` and duplicate prevention. Changing or disabling the activity log leaves this window unchanged.
+- The **Activity log** defaults to 90 days. Users can keep entries indefinitely, choose 30 days, 7 days or 24 hours, or turn off logging. After 24 hours, the extension stores compact records grouped by day. Each entry contains the time, client, action, counts, approval mode, status and operation ID. Older entries without an approval mode show “Not recorded”. Only the local extension settings page can read the log. It excludes message contents, account scopes, request digests and credentials.
+- Shortening retention removes older entries. Turning logging off clears the visible log and stops recording. Turning it back on records only new requests. Logging adds no MCP tools and does not change receipt formats.
 
 ### Permanent deletion and receipts
 

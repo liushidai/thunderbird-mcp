@@ -82,17 +82,16 @@ export function createComposer(mail: MailAPI, refs: Handles<Reference>) {
         messages: original ? [{ author: original.author, subject: original.subject, date: original.date }] : [],
         compose: { from: identity.email, ...fields, body },
         details: replyHeader +
-          (original ? "仅回复上述收件人，保留 Thunderbird 的原文引用和签名。" : "保留 Thunderbird 的签名。") +
-          "仅保存草稿，发送时需另行确认。",
+          (original ? "仅回复上述收件人，保留 Thunderbird 的原文引用和签名。" : "保留 Thunderbird 的签名。"),
         detailsEn: replyHeader +
-          (original ? "The reply goes only to the listed recipients. Thunderbird keeps the quoted message and signature. "
-            : "Thunderbird keeps your signature. ") +
-          "This saves a draft only. Sending requires separate approval.",
+          (original ? "The reply goes only to the listed recipients. Thunderbird keeps the quoted message and signature."
+            : "Thunderbird keeps your signature."),
       },
       locks: [original ? JSON.stringify([identity.accountId, original.folderId, original.id]) : token],
       validate,
-      async run() {
+      async run(_index, stopped) {
         try { await validate(); } catch { return "not_attempted"; }
+        if (stopped?.()) return "not_attempted";
         const options = { identityId: identity.id, isPlainText: true } as const;
         const compose = api.compose;
         const tab = original ? await compose.beginReply(original.id, "replyToSender", options)
@@ -113,6 +112,7 @@ export function createComposer(mail: MailAPI, refs: Handles<Reference>) {
         // permissions, and lists attachments. Re-read just before each write.
         assertSame(await compose.getComposeDetails(tabId), native);
         active();
+        if (stopped?.()) return "not_attempted";
         await compose.setComposeDetails(tabId, { plainTextBody });
         const before = await compose.getComposeDetails(tabId);
         if (before.plainTextBody !== plainTextBody || before.subject !== fields.subject ||
@@ -123,6 +123,7 @@ export function createComposer(mail: MailAPI, refs: Handles<Reference>) {
 
         assertSame(await compose.getComposeDetails(tabId), before);
         active();
+        if (stopped?.()) return "not_attempted";
         const result = await compose.saveMessage(tabId, { mode: "draft" });
         if (result.mode !== "draft" || result.messages.length !== 1) return "unknown";
         const after = await compose.getComposeDetails(tabId);
@@ -173,8 +174,9 @@ export function createComposer(mail: MailAPI, refs: Handles<Reference>) {
       },
       locks: [JSON.stringify(["compose", tabId])],
       async validate() { await verify(); },
-      async run() {
+      async run(_index, stopped) {
         try { await verify(); } catch { return "not_attempted"; }
+        if (stopped?.()) return "not_attempted";
         // Consume before dispatch. A rejection, disconnect, or ambiguous SMTP
         // outcome must never let another operation send this draft again.
         if (!saved.delete(token)) return "not_attempted";
@@ -187,6 +189,7 @@ export function createComposer(mail: MailAPI, refs: Handles<Reference>) {
           checked = true;
           // Thunderbird holds the composer locked while this listener runs.
           return checkSender().then(() => inspect(details)).then(() => {
+            if (stopped?.()) return { cancel: true };
             allowed = true;
             return { cancel: false };
           }, () => ({ cancel: true }));

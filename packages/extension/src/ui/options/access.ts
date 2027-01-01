@@ -302,8 +302,8 @@ export function createAccessControls() {
     const scope = accountIds === null ? t("全部账户（含未来新增）", "all current and future accounts")
       : t("指定的 " + accountIds.length + " 个账户", accountIds.length === 1 ? "the selected account" : accountIds.length + " selected accounts");
     const rights = allowChanges
-      ? t("允许修改。若删除确认已关闭，客户端可直接删除邮件。",
-        "This client can make changes. If deletion confirmations are off, it can delete messages without asking.")
+      ? t("允许修改。设为自动执行的操作将不再询问你，包括已设为自动的发送或删除。",
+        "This client can make changes. Actions set to automatic, including sending or deleting mail, will run without asking.")
       : t("只读，包含附件下载。", "Read-only access includes attachment downloads.");
     const question = t("允许客户端 " + clientId + " 访问" + scope + "？", "Allow " + clientId + " to access " + scope + "?\n");
     if (!window.confirm(question + rights + resetNotice())) return;

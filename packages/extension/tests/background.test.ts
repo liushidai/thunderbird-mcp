@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { runInNewContext } from "node:vm";
 import { join } from "node:path";
 import { makeProof, nonce, NATIVE_HOST, PROTOCOL_VERSION, type AdminResult, type NativeRequest } from "@thunder-mcp/protocol";
-import type { AccessAction, SettingsAction, SettingsStatus } from "../src/settings";
+import type { AccessAction, OperationLogAction, OperationLogPage, SettingsAction, SettingsStatus } from "../src/settings";
 import type { ReviewAction, ReviewItem } from "../src/review";
 import manifest from "../manifest.json";
 
@@ -110,6 +110,7 @@ test("only the settings page can pair, invalid server proofs disclose nothing, d
   const storage: Record<string, unknown> = { pairing: oldReadOnly };
   type Sender = typeof sender & { frameId?: number };
   let receive!: {
+    (action: OperationLogAction, from: Sender): Promise<OperationLogPage> | undefined;
     (action: AccessAction, from: Sender): Promise<AdminResult> | undefined;
     (action: SettingsAction, from: Sender): Promise<SettingsStatus> | undefined;
     (action: ReviewAction, from: Sender): Promise<ReviewItem[] | { submitted: boolean }> | undefined;
@@ -153,12 +154,19 @@ test("only the settings page can pair, invalid server proofs disclose nothing, d
     },
   };
   runInNewContext(background, {
-    messenger, WebSocket: MockSocket, crypto, TextEncoder, AbortController,
+    messenger, WebSocket: MockSocket, crypto, TextEncoder, AbortController, structuredClone,
     setTimeout, clearTimeout, setInterval, clearInterval,
   });
   const status = () => receive({ type: "status" }, sender)!;
   const pair: SettingsAction = { type: "pair" };
+  const history: OperationLogAction = { type: "history.list" };
+  const operationId = crypto.randomUUID();
+  storage.operationJournal = [{
+    created: Date.now(), key: JSON.stringify(["work", ["private-account"], operationId]), digest: "private-digest",
+    receipt: { kind: "move", operationId, results: ["moved"], state: "completed" },
+  }];
   try {
+    await expect(receive(history, sender)!).rejects.toThrow();
     await expect(receive(pair, sender)!).rejects.toThrow();
     expect(await status()).toMatchObject({ paired: false, discovery: "ready", port: pairing.port, needsNewConsent: true });
     expect(JSON.stringify(await status())).not.toContain(pairing.pairingKey);
@@ -174,6 +182,11 @@ test("only the settings page can pair, invalid server proofs disclose nothing, d
       extensionVersion: manifest.version, thunderbirdVersion: "162.0" }]);
     expect(sockets).toHaveLength(0);
     await receive(pair, sender);
+    // Read locally even while reconnecting. No approval rights or account IDs leave the journal.
+    expect(await receive(history, sender)).toEqual({ retention: 90, total: 1, items: [{
+      created: expect.any(Number), clientId: "work", operationId, kind: "move", total: 1, succeeded: 1,
+      mode: "unknown", state: "completed",
+    }] });
     expect((await status()).needsNewConsent).toBe(false);
     expect(storage.pairing).toEqual(pairing);
     expect(nativeCalls).toHaveLength(2);
@@ -183,17 +196,29 @@ test("only the settings page can pair, invalid server proofs disclose nothing, d
     const automatic = { type: "confirmation", kind: "delete", required: false } as const;
     expect(receive(automatic, { ...sender, url: origin + "/review/index.html" })).toBeUndefined();
     expect(receive(automatic, { ...sender, frameId: 1 })).toBeUndefined();
-    expect((await status()).confirmations).toEqual({ trash: true, delete: true, emptyTrash: true });
+    expect((await status()).confirmations).toEqual({
+      move: true, archive: true, mark: true, tags: true, draft: true, reply: true, send: true,
+      trash: true, delete: true, emptyTrash: true,
+    });
     expect((await receive(automatic, sender)!).confirmations.delete).toBe(false);
+    await receive({ ...automatic, kind: "mark" }, sender);
+    const reset = { type: "confirmation.reset" } as const;
+    expect(receive(reset, { ...sender, url: origin + "/review/index.html" })).toBeUndefined();
+    expect((await receive(reset, sender)!).confirmations).toMatchObject({ mark: true, delete: true });
+    expect(storage.deletionConfirmations).toBeUndefined();
+    await receive(automatic, sender);
     grants.delete("messagesDelete");
     onRemoved({ permissions: ["messagesDelete"] });
     expect((await status()).confirmations.delete).toBe(true);
     await expect(receive(automatic, sender)!).rejects.toThrow();
     await receive({ ...automatic, kind: "trash" }, sender);
+    await receive({ ...automatic, kind: "send" }, sender);
+    expect((await status()).confirmations).toMatchObject({ send: false, draft: true, reply: true });
     grants.delete("compose.save");
     onRemoved({ permissions: ["compose.save"] });
     await Bun.sleep(0);
     expect(grants.has("compose.send")).toBe(false);
+    expect((await status()).confirmations).toMatchObject({ send: true, trash: false });
     grants.add("compose.save");
     grants.add("compose.send");
     const first = sockets[0]!;
@@ -245,7 +270,14 @@ test("only the settings page can pair, invalid server proofs disclose nothing, d
     for (const other of [review, { ...sender, id: "other" }, { ...sender, frameId: 1 },
       { ...sender, url: sender.url + "?token" }]) {
       expect(receive(access, other)).toBeUndefined();
+      expect(receive(history, other)).toBeUndefined();
+      expect(receive({ type: "history.retention", previous: 90, retention: 0 }, other)).toBeUndefined();
     }
+    expect(await receive({ type: "history.retention", previous: 90, retention: 0 }, sender))
+      .toEqual({ retention: 0, total: 0, items: [] });
+    expect((await status()).historyRetention).toBe(0);
+    expect((await receive({ type: "history.retention", previous: 0, retention: 7 }, sender))?.total).toBe(0);
+    expect((await status()).historyRetention).toBe(7);
     const request = receive(access, sender);
     await Bun.sleep(0);
     const frame = JSON.parse(second.sent[3]!);
@@ -264,5 +296,6 @@ test("only the settings page can pair, invalid server proofs disclose nothing, d
   expect((await status()).paired).toBe(false);
   expect(storage.pairing).toBeUndefined();
   expect(storage.deletionConfirmations).toBeUndefined();
+  await expect(receive(history, sender)!).rejects.toThrow();
   expect(grants.size).toBe(0);
 });

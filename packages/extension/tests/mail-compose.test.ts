@@ -145,6 +145,37 @@ test("never overwrites a composer already modified before the first details read
   expect(calls).toEqual(["new"]);
 });
 
+test("restoring approval during draft checks stops the next composer write", async () => {
+  for (const reply of [false, true]) {
+    for (const step of ["open", "edit", "save"]) {
+      const f = fixture();
+      const plan = await f.client.prepare(reply ? f.reply : draft);
+      await plan.validate();
+      let stopped = false;
+      if (step === "open") {
+        const get = f.api.accounts.get;
+        f.api.accounts.get = async (...args) => {
+          const account = await get(...args);
+          stopped = true;
+          return account;
+        };
+      } else {
+        // The native details are checked once before inserting text, then
+        // again with the modified body immediately before saving the draft.
+        f.api.compose.listAttachments = async () => {
+          if (f.details.isModified === (step === "save")) stopped = true;
+          return [];
+        };
+      }
+      expect(await plan.run(0, () => stopped)).toBe("not_attempted");
+      expect(stopped).toBe(true);
+      expect(f.calls).toEqual(step === "open" ? [] : [reply ? "replyToSender" : "new"]);
+      expect(f.details.isModified).toBe(step === "save");
+      await expect(f.client.prepare(send)).rejects.toThrow("STALE_REF");
+    }
+  }
+});
+
 test("an edit during recipient parsing blocks the next body update or draft save", async () => {
   for (const pauseAt of [1, 2]) {
     const { client, calls, api, details } = fixture();
@@ -258,6 +289,42 @@ test("onBeforeSend rechecks the locked composer, identity, all permissions and s
     expect(await plan.run(0)).toBe("failed");
     expect(f.calls).not.toContain("smtp");
     expect(f.listeners.size).toBe(0);
+  }
+});
+
+test("revoking automatic send or ending the session during validation prevents delivery", async () => {
+  for (const inGuard of [false, true]) {
+    for (const endSession of [false, true]) {
+      const f = fixture();
+      await f.save();
+      const plan = await f.client.prepare(send);
+      await plan.validate();
+      const checking = Promise.withResolvers<void>();
+      const attachments = Promise.withResolvers<unknown[]>();
+      const pause = () => {
+        f.api.compose.listAttachments = async () => {
+          checking.resolve();
+          return attachments.promise;
+        };
+      };
+      // Thunderbird can pause both before dispatch and inside onBeforeSend.
+      if (inGuard) f.dispatch.during = pause;
+      else pause();
+      let stopped = false;
+      const running = plan.run(0, () => stopped);
+      await checking.promise;
+      expect(f.listeners.size).toBe(inGuard ? 1 : 0);
+      if (endSession) f.client.dispose();
+      else stopped = true;
+      attachments.resolve([]);
+      expect(await running).toBe(inGuard ? "failed" : "not_attempted");
+      expect(f.calls).toEqual(inGuard ? ["new", "draft", "sendNow"] : ["new", "draft"]);
+      expect(f.listeners.size).toBe(0);
+      if (inGuard && !endSession) {
+        // A dispatched draft is consumed even if the last guard cancels it.
+        await expect(f.client.prepare(send)).rejects.toThrow("STALE_REF");
+      }
+    }
   }
 });
 

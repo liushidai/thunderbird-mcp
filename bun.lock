@@ -13,21 +13,21 @@
     },
     "packages/extension": {
       "name": "@thunder-mcp/extension",
-      "version": "1.2.3",
+      "version": "1.2.4",
       "dependencies": {
         "@thunder-mcp/protocol": "workspace:*",
       },
     },
     "packages/protocol": {
       "name": "@thunder-mcp/protocol",
-      "version": "1.2.3",
+      "version": "1.2.4",
       "dependencies": {
         "zod": "4.6.7",
       },
     },
     "packages/server": {
       "name": "@thunder-mcp/server",
-      "version": "1.2.3",
+      "version": "1.2.4",
       "dependencies": {
         "@modelcontextprotocol/server": "2.6.0",
         "@thunder-mcp/protocol": "workspace:*",

@@ -1,28 +1,54 @@
-#confirmations h2 { margin: 0; font-size: 18px; }
-#confirmations > p { margin: 6px 0 18px; color: var(--muted); font-size: 14px; }
+#confirmations > p { margin-top: 7px; font-size: 14px; }
+#confirmations h3 {
+  margin: 20px 0 0;
+  padding: 7px 12px;
+  background: var(--surface);
+  color: var(--muted);
+  border-radius: 8px;
+  font-size: 13px;
+}
 #confirmations > p:last-child {
   margin: 0;
   padding-top: 16px;
   border-top: 1px solid var(--line);
   font-size: 13px;
 }
-.confirmation-rule { padding-block: 18px; border-top: 1px solid var(--line); }
-.confirmation-rule .row { justify-content: space-between; gap: 12px; }
-.confirmation-rule .row > div { flex: 1 1 14rem; }
-.confirmation-rule b { font-size: 15px; font-weight: 600; }
+.confirmation-rule { padding: 12px; }
+.confirmation-rule + .confirmation-rule { border-top: 1px solid var(--line); }
+.confirmation-rule .row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 9em 9em;
+  gap: 8px 16px;
+}
+.confirmation-rule b { font-size: 14px; font-weight: 600; }
 .confirmation-rule p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
-.confirmation-rule [data-direct] { color: var(--danger); font-weight: 600; }
+.confirmation-rule .confirmation-state {
+  justify-self: end;
+  margin: 0;
+  padding: 3px 9px;
+  border-radius: 14px;
+  color: var(--blue);
+  background: var(--tint);
+  font-weight: 600;
+  font-size: 12px;
+  text-align: center;
+}
+.confirmation-rule .confirmation-state[data-direct] {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 9%, var(--card));
+}
 #confirmations button, #confirmation-restore-all {
-  padding: 7px 13px;
+  padding: 7px 10px;
   font-size: 13px;
   color: var(--ink);
   background: var(--card);
-  border: 1px solid var(--line);
+  border: 1px solid var(--control);
 }
 #confirmations button:disabled { cursor: not-allowed; }
 #confirmations button[data-restore] { color: var(--blue); }
 #confirmations button:enabled:hover, #confirmation-restore-all:enabled:hover {
   border-color: currentColor;
+  color: var(--blue);
 }
 #confirmation-warning, #direct-deletion {
   background: color-mix(in srgb, var(--danger) 7%, var(--card));
@@ -55,7 +81,12 @@
 #confirmation-risk { flex: none; width: 17px; height: 17px; margin: 3px 0 0; }
 #confirmation-cancel { margin-inline-end: 8px; }
 #confirmations #confirmation-commit { color: white; background: #ae2f25; border-color: transparent; }
-@media (max-width: 520px) {
+#confirmations #confirmation-commit:enabled:hover { background: #912118; }
+@media (max-width: 585px) {
+  .confirmation-rule { padding-inline: 4px; }
+  .confirmation-rule .row { grid-template-columns: minmax(0, 1fr) auto; }
+  .confirmation-rule .row > div { grid-row: 1 / 3; }
+  .confirmation-rule .row > button { justify-self: end; }
   #confirmation-warning button { width: 100%; }
   #confirmation-cancel { margin: 0 0 8px; }
 }

@@ -1,8 +1,11 @@
 import {
-  MAX_TRASH_MESSAGES, MailError, nonce, receiptSchema, type ClientScope, type ItemResult, type MailRequest, type Receipt,
+  MAX_TRASH_MESSAGES, MailError, accountScopeSchema, clientIdSchema, nonce, receiptSchema,
+  type ClientScope, type ItemResult, type MailRequest, type Receipt,
 } from "@thunder-mcp/protocol";
 import { notifyReview, type ReviewItem } from "../review";
 import { confirmationKinds, confirmations, type ConfirmationSettings } from "../confirmation";
+import { retentionOptions, type OperationLogAction, type OperationLogItem, type OperationLogPage, type Retention } from "../settings";
+import { ActivityArchive, DAY, type Storage } from "./history";
 import type { Plan } from "./plan";
 
 type Change = Extract<MailRequest, { params: { operationId: string } }>;
@@ -10,6 +13,8 @@ interface Entry {
   key: string;
   digest: string;
   created: number;
+  mode?: "manual" | "automatic" | "none";
+  hidden?: true;
   receipt: Receipt;
 }
 interface Pending {
@@ -19,17 +24,34 @@ interface Pending {
   session: AbortSignal;
   cleanup(): void;
 }
-interface Storage {
-  get(key: string): Promise<Record<string, unknown>>;
-  set(value: Record<string, unknown>): Promise<void>;
-}
 const REVIEW_MS = 5 * 60_000;
-const RETAIN_MS = 24 * 60 * 60_000;
 const STORE = "operationJournal";
 const SUCCEEDED = new Set<ItemResult>(["moved", "updated", "drafted", "sent", "deleted"]);
 
 function keyFor(scope: ClientScope, id: string) {
   return JSON.stringify([scope.clientId, scope.accountIds && [...scope.accountIds].sort(), id]);
+}
+
+// The journal key contains account IDs. Expose only the validated client name,
+// and keep older receipts readable even if their key format is unfamiliar.
+function historyItem({ key, created, mode, receipt }: Entry): OperationLogItem {
+  const { operationId, kind, state, results } = receipt;
+  let clientId: string | null = null;
+  try {
+    const parts: unknown = JSON.parse(key);
+    if (Array.isArray(parts) && parts.length === 3 && parts[2] === operationId &&
+        accountScopeSchema.safeParse(parts[1]).success) {
+      clientId = clientIdSchema.safeParse(parts[0]).data ?? null;
+    }
+  } catch { /* Never display the raw key. */ }
+  const total = receipt.total ?? results.length;
+  const succeeded = kind === "emptyTrash"
+    ? (results[0] === "deleted" ? total : 0)
+    : results.filter(result => SUCCEEDED.has(result)).length;
+  return {
+    created, clientId, operationId, kind, state, total, succeeded,
+    mode: mode === "manual" || mode === "automatic" || mode === "none" ? mode : "unknown",
+  };
 }
 
 async function fingerprint(req: Change) {
@@ -39,6 +61,7 @@ async function fingerprint(req: Change) {
 }
 
 export class Operations {
+  private readonly archive = new ActivityArchive();
   private entries = new Map<string, Entry>();
   private active = new Map<string, Pending>();
   private loaded = false;
@@ -54,9 +77,11 @@ export class Operations {
 
   // Only journal changes are serialized here. Status queries remain possible
   // while Thunderbird waits for a move event or for a compose operation.
-  private access<T>(fn: () => Promise<T>): Promise<T> {
+  private access<T>(fn: (storageError?: boolean) => Promise<T>, action?: OperationLogAction): Promise<T> {
     const queued = this.writes.then(async () => {
+      let recovered = false;
       if (!this.loaded) {
+        await this.archive.load(this.storage());
         const saved = (await this.storage().get(STORE))[STORE];
         if (saved !== undefined && !Array.isArray(saved)) throw new MailError("MAIL_ERROR");
         for (const raw of (saved ?? []) as Entry[]) {
@@ -65,31 +90,63 @@ export class Operations {
           }
           const receipt = receiptSchema.parse(raw.receipt);
           // A previous background process cannot still own a pending approval.
-          if (receipt.state === "pending") receipt.state = "expired";
-          if (receipt.state === "running") receipt.state = "unknown";
+          if (receipt.state === "pending" || receipt.state === "running") {
+            receipt.state = receipt.state === "pending" ? "expired" : "unknown";
+            recovered = true;
+          }
           this.entries.set(raw.key, { ...raw, receipt });
         }
-        if (this.entries.size) await this.save();
         this.loaded = true;
       }
-      let changed = false;
-      for (const [key, entry] of this.entries) {
-        if (this.now() - entry.created >= RETAIN_MS && entry.receipt.state !== "running") {
-          this.entries.delete(key);
-          changed = true;
-        }
+      if (action?.type === "history.retention" && (
+        !retentionOptions.includes(action.retention) || action.previous !== this.archive.retention
+      )) throw new Error("Invalid or stale activity setting");
+      try {
+        await this.maintain(action?.type === "history.retention" ? action.retention : undefined, recovered);
+      } catch (err) {
+        // If storage is full, still let the user shorten or disable logging.
+        if (action?.type !== "history.list") throw err;
+        return fn(true);
       }
-      for (const job of this.active.values()) {
-        if (job.entry.receipt.state === "pending" && (job.session.aborted || job.item.expiresAt <= this.now())) {
-          this.release(job, "expired");
-          changed = true;
-        }
-      }
-      if (changed) await this.save();
       return fn();
     });
     this.writes = queued.then(() => {}, () => {});
     return queued;
+  }
+
+  private async maintain(retention?: Retention, changed = false) {
+    const now = this.now();
+    for (const job of this.active.values()) {
+      if (job.entry.receipt.state === "pending" && (job.session.aborted || job.item.expiresAt <= now)) {
+        this.release(job, "expired");
+        changed = true;
+      }
+    }
+    const retired = [...this.entries.values()].filter(e => now - e.created >= DAY && e.receipt.state !== "running");
+    if (!retired.length && retention === undefined && !this.archive.needsPruning(now)) {
+      if (changed) await this.save();
+      return;
+    }
+
+    // Rotate the journal and apply shorter retention in one storage write.
+    const keep = new Map(this.entries);
+    for (const entry of retired) keep.delete(entry.key);
+    const changes: Record<string, unknown> = {};
+    if (changed || retired.length || retention === 0) {
+      const entries = structuredClone([...keep.values()]);
+      if (retention === 0) for (const entry of entries) this.hide(entry);
+      changes[STORE] = entries;
+    }
+    await this.archive.update(this.storage(), now, retired.filter(e => !e.hidden).map(historyItem), changes, retention);
+    this.entries = keep;
+    if (retention === 0) for (const entry of keep.values()) this.hide(entry);
+  }
+
+  private hide(entry: Entry) {
+    // Re-enabling logging cannot bring back hidden operations. The receipt
+    // itself still prevents repeated writes for the original 24-hour window.
+    entry.hidden = true;
+    delete entry.mode;
   }
 
   private async save() {
@@ -114,8 +171,9 @@ export class Operations {
     const { operationId } = req.params;
     // Only a local choice made before the request can skip the review. Never
     // infer it from a client parameter or apply it to an existing receipt.
-    const deletion = confirmationKinds.find(kind => req.method === kind + ".request");
-    const permit = deletion && this.policy.permit(deletion);
+    const kind = confirmationKinds.find(kind => req.method === kind + ".request");
+    if (!kind) throw new MailError("INVALID_ARGUMENT");
+    const permit = this.policy.permit(kind);
     const key = keyFor(req, operationId);
     const digest = await fingerprint(req);
     const duplicate = () => {
@@ -132,7 +190,7 @@ export class Operations {
       if (old) return old;
       if (signal.aborted || session.aborted) throw new MailError("CANCELLED");
       if (this.active.size >= 8 || this.entries.size >= 1000) throw new MailError("BUSY");
-      if (deletion && plan.preview.kind !== deletion) throw new MailError("INVALID_ARGUMENT");
+      if (plan.preview.kind !== kind) throw new MailError("INVALID_ARGUMENT");
       const automatic = permit?.() ? permit : undefined;
       const emptyTrash = req.method === "emptyTrash.request";
       const locks = new Set(plan.locks);
@@ -151,7 +209,9 @@ export class Operations {
         ...(emptyTrash ? { total: locks.size } : {}),
         results: Array<ItemResult>(emptyTrash ? Math.min(locks.size, 1) : locks.size).fill("not_attempted"),
       };
-      const entry = { key, created, digest, receipt };
+      const entry: Entry = { key, created, digest, receipt };
+      if (this.archive.retention === 0) entry.hidden = true;
+      else entry.mode = !locks.size ? "none" : automatic ? "automatic" : "manual";
       this.entries.set(key, entry);
       try { await this.save(); } catch (error) { this.entries.delete(key); throw error; }
       // Journal even a no-op. A replay must never target later arrivals.
@@ -185,6 +245,23 @@ export class Operations {
   listPending() {
     return this.access(async () => [...this.active.values()]
       .filter(j => j.entry.receipt.state === "pending").map(j => structuredClone(j.item)));
+  }
+
+  prune() {
+    return this.access(async () => {});
+  }
+
+  get historyRetention() {
+    return this.loaded ? this.archive.retention : undefined;
+  }
+
+  history(action: OperationLogAction): Promise<OperationLogPage> {
+    return this.access<OperationLogPage>(async storageError => {
+      if (storageError) return { retention: this.archive.retention, total: 0, items: [], storageError: true };
+      const recent = [...this.entries.values()].filter(e => !e.hidden).reverse()
+        .sort((a, b) => b.created - a.created).map(historyItem);
+      return this.archive.page(this.storage(), recent, action.type === "history.list" ? action : { type: "history.list" });
+    }, action);
   }
 
   async decide(reviewId: string, decision: "approve" | "reject") {

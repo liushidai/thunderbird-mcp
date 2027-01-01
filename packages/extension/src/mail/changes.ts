@@ -109,13 +109,13 @@ export async function prepareChange(
       await recheck();
       (await batch.validate()).forEach(ensureUnchanged);
     },
-    async run(index): Promise<ItemResult> {
+    async run(index, stopped): Promise<ItemResult> {
       let header: Header;
       try {
         await recheck();
         header = await batch.current(index);
         ensureUnchanged(header, index);
-        if (!refs.get(req, keys[index]!)) return "not_attempted";
+        if (stopped?.() || !refs.get(req, keys[index]!)) return "not_attempted";
       } catch {
         return "not_attempted";
       }

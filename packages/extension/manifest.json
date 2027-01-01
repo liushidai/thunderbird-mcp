@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Thunder MCP",
-  "version": "1.2.3",
+  "version": "1.2.4",
   "default_locale": "zh_CN",
   "description": "__MSG_extensionDescription__",
   "browser_specific_settings": {

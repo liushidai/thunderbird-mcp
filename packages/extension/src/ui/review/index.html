@@ -8,31 +8,53 @@
     <script defer src="index.js"></script>
   </head>
   <body>
-    <main>
-      <header>
-        <svg viewBox="0 0 40 40" aria-hidden="true" width="38" height="38">
-          <rect width="40" height="40" rx="12" fill="currentColor" />
+    <header>
+      <div class="review-bar">
+        <svg viewBox="0 0 40 40" aria-hidden="true" width="36" height="36">
+          <defs><linearGradient id="bolt" x2=".8" y2="1"><stop stop-color="#488cff"/><stop offset="1" stop-color="#154ecb"/></linearGradient></defs>
+          <rect width="40" height="40" rx="11" fill="url(#bolt)" />
           <path fill="white" d="M24 5 9 22h9l-2 13 15-18h-9z" />
         </svg>
         <strong>Thunder MCP</strong>
+        <div class="row review-actions">
+          <a id="back-to-settings" href="../options/index.html">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7" /></svg>
+            <span data-en="Back to settings">返回设置</span>
+          </a>
+          <button id="refresh" type="button" class="quiet">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 4v6h-6M21 10a9 9 0 1 0-.6 6"/></svg>
+            <span data-en="Refresh list">刷新列表</span>
+          </button>
+        </div>
         <button type="button" id="language" class="quiet" lang="en">English</button>
-        <button id="refresh" type="button" data-en="Refresh list">刷新列表</button>
-      </header>
+      </div>
+    </header>
+    <main>
       <section id="picker" hidden aria-labelledby="picker-label">
-        <label id="picker-label" for="requests" data-en="Choose a pending request to review">有多个待确认操作，请选择要核对的请求</label>
+        <label id="picker-label" for="requests" data-en="Which request would you like to review?">请选择要查看的操作</label>
         <select id="requests" autocomplete="off"></select>
       </section>
-      <p id="status" role="status" data-en="Loading pending requests…">正在读取待确认操作…</p>
+      <section id="status-panel" role="status" data-state="loading">
+        <span class="status-icon" aria-hidden="true">
+          <svg class="icon" viewBox="0 0 24 24">
+            <path class="inbox" d="M3 14 6 5h12l3 9v5H3zM3 14h5l1 2h6l1-2h5"/>
+            <path class="done" d="m5 12 5 5 9-10"/>
+            <path class="alert" d="M12 7v6m0 4h.01M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0"/>
+          </svg>
+        </span>
+        <h1 id="status" data-en="Loading requests…">正在读取待确认操作…</h1>
+        <p id="status-detail"></p>
+      </section>
       <section id="review" hidden aria-labelledby="title">
-        <div class="row">
+        <div class="row review-title">
           <h1 id="title"></h1>
           <span id="timer" role="timer"></span>
         </div>
         <p id="delete-warning" role="alert" hidden></p>
-        <dl>
-          <div><dt data-en="Client">请求来源</dt><dd id="client"></dd></div>
+        <dl class="request-info">
+          <div><dt data-en="Requested by">发起客户端</dt><dd id="client"></dd></div>
           <div><dt data-en="Account">邮箱账户</dt><dd id="account"></dd></div>
-          <div><dt data-en="Source folder">原文件夹</dt><dd id="folder"></dd></div>
+          <div><dt data-en="Source folder">所在文件夹</dt><dd id="folder"></dd></div>
           <div><dt data-en="Destination">目标文件夹</dt><dd id="destination"></dd></div>
           <div><dt data-en="Operation ID">操作编号</dt><dd id="operation"></dd></div>
         </dl>
@@ -48,26 +70,28 @@
           <h2 data-en="Message body">邮件正文</h2>
           <div id="body"></div>
         </div>
+        <h2 id="messages-heading"></h2>
         <ol id="messages" aria-label="邮件清单" data-en-aria-label="Message list"></ol>
         <p id="notice"></p>
         <div id="send-confirmation" hidden>
           <label class="consent">
-            <input id="confirm-send" type="checkbox" autocomplete="off" />
-            <span data-en="I’ve checked the sender, all recipients and the message content. I agree to send it now.">我已核对发件人、所有收件人和邮件内容，同意立即发送。</span>
+            <input id="confirm-send" type="checkbox" autocomplete="off" aria-describedby="notice" />
+            <span data-en="I checked the sender, all recipients and the message content.">我已核对发件人、所有收件人和邮件内容。</span>
           </label>
         </div>
         <div id="delete-confirmation" hidden>
           <label class="consent">
             <input id="confirm-delete" type="checkbox" autocomplete="off" aria-describedby="delete-warning" />
-            <span data-en="I’ve checked the account, folder and number of messages. I understand that permanent deletion cannot be undone.">我已核对账户、文件夹和删除数量，知晓永久删除无法撤销。</span>
+            <span data-en="I checked the account, folder and message count. I understand that deletion is permanent.">我已核对账户、文件夹和邮件数量，知道永久删除后无法恢复。</span>
           </label>
         </div>
+        <p id="expiry" role="alert" hidden data-en="This request expired and won’t run. Ask the client to submit a new request if needed.">操作已过期，不会执行。如仍需操作，请让客户端重新发起请求。</p>
         <div class="buttons">
-          <button type="button" id="reject" disabled data-en="Reject">拒绝</button>
+          <button type="button" id="reject" class="quiet" disabled data-en="Reject">拒绝</button>
           <button type="button" id="approve" disabled data-en="Approve">确认</button>
         </div>
       </section>
-      <footer data-en="Closing this page leaves all pending requests unapproved.">关闭此页面不会批准任何待确认的操作。</footer>
+      <footer id="pending-note" hidden data-en="Each request expires after 5 minutes. Closing this tab leaves it pending. Choose Reject to cancel it now.">请求发出 5 分钟后自动过期。关闭页面会保留待确认请求，点击「拒绝」可立即取消本次操作。</footer>
     </main>
   </body>
 </html>

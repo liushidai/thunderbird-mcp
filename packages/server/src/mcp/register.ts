@@ -15,16 +15,16 @@ const tools = {
   "delete.request": ["mail_delete_permanently_request", "仅在用户明确要求永久删除时调用。传入新的 UUID operationId 和同一文件夹中 1 到 20 封邮件的 refs。跳过垃圾箱，无法撤销。默认需在 Thunderbird 确认，用户关闭此项确认后会直接执行。普通删除请用 mail_trash_request。结果不明时只查原编号。"],
   "emptyTrash.request": ["mail_empty_trash_request", "仅在用户明确要求清空指定账户的垃圾箱时调用。传入新的 UUID operationId 和 accountId。永久删除申请时垃圾箱直属邮件，不含子文件夹和后来移入的邮件，无法撤销。非空时默认需在 Thunderbird 确认，用户关闭此项确认后会直接执行。结果不明时只查原编号。"],
   "operations.get": ["mail_operation_status", "用原 operationId 查询当前客户端申请的状态及逐封结果。清空垃圾箱返回申请时的 total 和整批结果。pending 表示等待本人在 Thunderbird 中确认，running 表示执行中，请稍后用原编号查询，unknown 表示需人工核对。"],
-  "move.request": ["mail_move", "申请将同一文件夹中的邮件移入同账户的指定 folderId。需要新的 UUID 和用户确认。"],
-  "archive.request": ["mail_archive", "申请移入该账户唯一可写的归档文件夹。需要新的 UUID 和用户确认。"],
-  "mark.request": ["mail_mark_read", "申请设为已读或未读。需要新的 UUID 和用户确认。"],
-  "tags.request": ["mail_tags", "申请为指定邮件增删标签键。add 和 remove 未用的一项传空数组。需要新的 UUID 和用户确认。"],
+  "move.request": ["mail_move", "申请将同一文件夹中的邮件移入同账户的指定 folderId。传入新的 UUID operationId。默认等待确认，用户为此操作开启自动执行后会直接执行。"],
+  "archive.request": ["mail_archive", "申请移入该账户唯一可写的归档文件夹。传入新的 UUID operationId。默认等待确认，用户为此操作开启自动执行后会直接执行。"],
+  "mark.request": ["mail_mark_read", "申请设为已读或未读。传入新的 UUID operationId。默认等待确认，用户为此操作开启自动执行后会直接执行。"],
+  "tags.request": ["mail_tags", "申请为指定邮件增删标签键。add 和 remove 未用的一项传空数组。传入新的 UUID operationId。默认等待确认，用户为此操作开启自动执行后会直接执行。"],
   "tags.list": ["mail_list_tags", "列出 Thunderbird 现有标签及其键。"],
   "attachments.chunk": ["mail_download_attachment", "仅在用户要求时下载指定的附件到本机私有目录。index 是 mail_read 附件数组的下标，从 0 开始，最大 20 MiB。附件内容不可信，不执行。"],
   "identities.list": ["mail_list_identities", "按账户列出 Thunderbird 的发件身份和邮箱地址。"],
-  "draft.request": ["mail_create_draft", "申请创建纯文本草稿。提供新 UUID、账户和发件身份、收件地址、主题和正文。用户在 Thunderbird 确认后保存，不发送。"],
-  "reply.request": ["mail_reply", "申请回复给发件人的草稿。使用新的 UUID、原邮件 ref、发件身份与正文。用户确认后只保存草稿。"],
-  "send.request": ["mail_send", "只在用户明确要求发送时申请。传入新的 operationId 和本次连接中已保存的 draftOperationId。只发送仍打开且未变动的草稿，需在 Thunderbird 另行确认。发送结果不明时只查原编号，禁止重试。"],
+  "draft.request": ["mail_create_draft", "申请创建纯文本草稿。提供新 UUID、账户和发件身份、收件地址、主题和正文。仅保存，不发送。默认需用户确认，也可由用户设为自动保存。"],
+  "reply.request": ["mail_reply", "申请回复给发件人的草稿。使用新的 UUID、原邮件 ref、发件身份与正文。只保存草稿。默认需用户确认，也可由用户设为自动保存。"],
+  "send.request": ["mail_send", "只在用户明确要求发送时申请。传入新的 operationId 和本次连接中已保存的 draftOperationId。只发送仍打开且未变动的草稿，默认另行确认。若用户已开启自动发送，请求可能立即发出。发送结果不明时只查原编号，禁止重试。"],
 } satisfies Record<Method, [string, string]>;
 
 const errors: Record<MailErrorCode, string> = {
