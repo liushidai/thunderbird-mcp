@@ -68,6 +68,7 @@ export function createComposer(mail: MailAPI, refs: Handles<Reference>) {
   async function draftPlan(request: Draft): Promise<Plan> {
     const approved = await proposal(request);
     const { sender, fields, body, original, replyTo } = approved;
+    const replyHeader = replyTo ? "Reply-To: " + replyTo + "\n" : "";
     const { identity } = sender;
     const token = key(request, request.params.operationId);
     const validate = async () => {
@@ -80,9 +81,13 @@ export function createComposer(mail: MailAPI, refs: Handles<Reference>) {
         folderName: original?.path ?? "", destinationName: "草稿",
         messages: original ? [{ author: original.author, subject: original.subject, date: original.date }] : [],
         compose: { from: identity.email, ...fields, body },
-        details: (replyTo ? "Reply-To: " + replyTo + "\n" : "") +
+        details: replyHeader +
           (original ? "仅回复上述收件人，保留 Thunderbird 的原文引用和签名。" : "保留 Thunderbird 的签名。") +
           "仅保存草稿，发送时需另行确认。",
+        detailsEn: replyHeader +
+          (original ? "The reply goes only to the listed recipients. Thunderbird keeps the quoted message and signature. "
+            : "Thunderbird keeps your signature. ") +
+          "This saves a draft only. Sending requires separate approval.",
       },
       locks: [original ? JSON.stringify([identity.accountId, original.folderId, original.id]) : token],
       validate,
@@ -164,6 +169,7 @@ export function createComposer(mail: MailAPI, refs: Handles<Reference>) {
         kind: "send", accountName: sender.accountName, folderName: "草稿", destinationName: "",
         messages: [], compose: { from, to, cc, subject, body: plainTextBody },
         details: "确认后立即发送这封邮件。发送结果不确定时请先在 Thunderbird 中核实。",
+        detailsEn: "Approval sends this message immediately. If you’re unsure whether it was sent, check Thunderbird before retrying.",
       },
       locks: [JSON.stringify(["compose", tabId])],
       async validate() { await verify(); },

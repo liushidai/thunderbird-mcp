@@ -1,33 +1,61 @@
-#confirmations {
-  margin-block: 20px;
-  padding-block: 20px;
-  border-block: 1px solid var(--line);
+#confirmations h2 { margin: 0; font-size: 18px; }
+#confirmations > p { margin: 6px 0 18px; color: var(--muted); font-size: 14px; }
+#confirmations > p:last-child {
+  margin: 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
 }
-#confirmations h2 { font-size: 17px; margin: 0; }
-#confirmations .row { margin-top: 16px; }
-#confirmations p { font-size: 14px; }
-#confirmations .grant p, #confirmations > p:last-child { font-size: 13px; }
-#confirmations button {
-  font-size: 14px;
+.confirmation-rule { padding-block: 18px; border-top: 1px solid var(--line); }
+.confirmation-rule .row { justify-content: space-between; gap: 12px; }
+.confirmation-rule .row > div { flex: 1 1 14rem; }
+.confirmation-rule b { font-size: 15px; font-weight: 600; }
+.confirmation-rule p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+.confirmation-rule [data-direct] { color: var(--danger); font-weight: 600; }
+#confirmations button, #confirmation-restore-all {
+  padding: 7px 13px;
+  font-size: 13px;
   color: var(--ink);
   background: var(--card);
   border: 1px solid var(--line);
 }
-#confirmations button:disabled { cursor: default; }
-#confirmations [data-direct], #confirmation-warning, #confirmation-warning p {
+#confirmations button:disabled { cursor: not-allowed; }
+#confirmations button[data-restore] { color: var(--blue); }
+#confirmations button:enabled:hover, #confirmation-restore-all:enabled:hover {
+  border-color: currentColor;
+}
+#confirmation-warning, #direct-deletion {
+  background: color-mix(in srgb, var(--danger) 7%, var(--card));
+  border: 1px solid color-mix(in srgb, var(--danger) 24%, var(--card));
+  padding: 14px 16px;
+  border-radius: 10px;
+}
+#direct-deletion:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  grid-column: 1 / -1;
+  margin-bottom: 16px;
+  padding-block: 10px;
+}
+#confirmation-summary {
+  flex: 1 1 16rem;
+  margin: 0;
+  font-size: 14px;
   color: var(--danger);
   font-weight: 600;
 }
-#confirmation-summary[data-direct], #confirmation-warning, #direct-deletion {
-  margin-top: 16px;
-  background: color-mix(in srgb, var(--danger) 8%, transparent);
-  border-inline-start: 4px solid var(--danger);
-  border-radius: 6px;
-  padding: 12px 16px;
-}
-#direct-deletion p { color: var(--danger); margin: 0 0 10px; font-weight: 600; }
-#confirmation-restore-all { font-size: 14px; padding: 8px 14px; }
-#confirmation-warning .consent { margin-block: 12px; font-weight: 600; }
-#confirmation-risk { flex: none; width: 18px; height: 18px; margin: 3px 0 0; }
-#confirmation-cancel { margin: 0 8px 8px 0; }
+#confirmation-restore-all { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 35%, var(--card)); }
+#confirmation-warning { margin-top: 14px; }
+#confirmation-warning b, #confirmation-warning p { color: var(--danger); }
+#confirmation-warning p { font-size: 14px; }
+#confirmation-warning .consent { margin-block: 14px; align-items: flex-start; font-size: 14px; }
+#confirmation-risk { flex: none; width: 17px; height: 17px; margin: 3px 0 0; }
+#confirmation-cancel { margin-inline-end: 8px; }
 #confirmations #confirmation-commit { color: white; background: #ae2f25; border-color: transparent; }
+@media (max-width: 520px) {
+  #confirmation-warning button { width: 100%; }
+  #confirmation-cancel { margin: 0 0 8px; }
+}

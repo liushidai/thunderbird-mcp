@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import type { ReviewAction, ReviewItem } from "../src/review";
 import manifest from "../manifest.json";
-import { OPTIONAL_PERMISSIONS } from "../src/settings";
+import { OPTIONAL_PERMISSIONS, type SettingsAction, type SettingsStatus } from "../src/settings";
 
 async function bundle(page: string) {
   const build = await Bun.build({
@@ -16,6 +16,13 @@ const script = await bundle("review");
 
 // No browser or real mailbox involved. Only the two extension tabs' event surface is modeled.
 class Element {
+  lang = "";
+  title = "";
+  tabIndex = -1;
+  ariaChecked = "";
+  ariaSelected = "";
+  focused = false;
+  focus() { this.focused = true; }
   listeners: Record<string, (event: object) => void> = {};
   attributes = new Set<string>();
   dataset: Record<string, string> = {};
@@ -43,6 +50,8 @@ function fakeDocument() {
   const nodes: Record<string, Element> = {};
   const node = (id: string) => nodes[id] ??= new Element();
   const document = {
+    documentElement: new Element(),
+    querySelectorAll: () => [],
     getElementById: node,
     querySelector: (selector: string) => node(selector.slice(1)),
     createElement: () => new Element(),
@@ -52,7 +61,25 @@ function fakeDocument() {
   return { document, node };
 }
 
-async function fixture(expiresAt: number, overrides: Partial<ReviewItem> = {}, more: Partial<ReviewItem>[] = []) {
+function fakeWindow(language?: string) {
+  const storage = new Map<string, string>();
+  if (language) storage.set("thunder-mcp.ui.language", language);
+  const events: Record<string, (event: object) => void> = {};
+  const window = {
+    top: {} as object,
+    confirm: () => true,
+    localStorage: {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+    },
+    events,
+    addEventListener(name: string, listener: (event: object) => void) { events[name] = listener; },
+  };
+  window.top = window;
+  return window;
+}
+
+async function fixture(expiresAt: number, overrides: Partial<ReviewItem> = {}, more: Partial<ReviewItem>[] = [], language?: string) {
   const item: ReviewItem = {
     reviewId: "private-id", clientId: "client", kind: "trash",
     operationId: "public-id", accountName: "test", folderName: "Inbox",
@@ -66,15 +93,32 @@ async function fixture(expiresAt: number, overrides: Partial<ReviewItem> = {}, m
     sent.push(action);
     return action.type === "review.list" ? [item, ...more.map(extra => ({ ...item, ...extra }))] : { submitted: true };
   } } };
-  const window = {};
-  Object.assign(window, { top: window });
+  const window = fakeWindow(language);
   const userActivation = { isActive: true };
   runInNewContext(script, {
     messenger, window, document, Option: class {}, navigator: { userActivation }, setInterval() {},
   });
   await Bun.sleep(0);
-  return { node, sent, userActivation, document };
+  return { node, sent, userActivation, document, window };
 }
+
+test("review uses the saved locale, keeps mail intact and never approves on a language change", async () => {
+  const { node, sent, document, window } = await fixture(Date.now() + 60_000, {
+    kind: "delete", messages: [{ subject: "不能翻译 Subject", author: "Alice", date: "invalid" }],
+  }, [], "en");
+  expect(document.documentElement.lang).toBe("en");
+  expect(node("language").textContent).toBe("简体中文");
+  expect(node("title").textContent).toContain("Delete permanently");
+  expect(node("delete-warning").textContent).toContain("cannot be undone");
+  expect(node("messages").children[0]!.children[0]!.textContent).toBe("不能翻译 Subject");
+  expect(node("approve").disabled).toBe(true);
+  window.events.storage!({ key: "thunder-mcp.ui.language", newValue: "zh-CN" });
+  expect(node("title").textContent).toContain("永久删除邮件");
+  expect(node("delete-warning").textContent).toContain("无法撤销");
+  expect(node("approve").disabled).toBe(true);
+  expect(node("confirm-delete").checked).toBe(false);
+  expect(sent).toEqual([{ type: "review.list" }]);
+});
 
 test("approval requires a visible, activated tab and a genuine click; no headers become markup", async () => {
   const { node, sent, userActivation, document } = await fixture(Date.now() + 60_000);
@@ -254,6 +298,134 @@ test("an incomplete deletion preview can only be rejected", async () => {
   }
 });
 
+test("automatic discovery can pair only through one trusted foreground click without any credentials", async () => {
+  const { document, node } = fakeDocument();
+  const userActivation = { isActive: true };
+  const window = fakeWindow();
+  const actions: SettingsAction[] = [];
+  const response: SettingsStatus = {
+    paired: false, state: "disconnected", needsNewConsent: false, discovery: "searching", port: 43210,
+    confirmations: { trash: true, delete: true, emptyTrash: true },
+  };
+  const complete = Promise.withResolvers<void>();
+  let unavailable = false;
+  const messenger = {
+    permissions: { getAll: async () => ({ permissions: [] }) },
+    runtime: {
+      getManifest: () => manifest,
+      async sendMessage(action: SettingsAction) {
+        actions.push(action);
+        if (unavailable) throw new Error("offline");
+        if (action.type === "pair") {
+          await complete.promise;
+          return { ...response, state: "connecting", paired: true };
+        }
+        return { ...response };
+      },
+    },
+  };
+  let tick!: () => void;
+  runInNewContext(await bundle("options"), {
+    document, window, messenger, navigator: { userActivation }, setTimeout, clearTimeout,
+    setInterval(callback: () => void, ms: number) { if (ms === 2000) tick = callback; },
+  });
+  const pair = node("pair");
+  const click = (isTrusted = true) => pair.listeners.click!({ isTrusted });
+  const refresh = async () => { tick(); await Bun.sleep(0); };
+  await Bun.sleep(0);
+  expect(pair.disabled).toBe(true);
+  for (const state of ["missing", "offline", "mismatch", "untrusted", "in_use"] as const) {
+    response.discovery = state;
+    await refresh();
+    expect(node("status").dataset.discovery).toBe(state);
+    expect(node("service-address").hidden).toBe(true);
+    expect(pair.disabled).toBe(true);
+    click();
+  }
+  response.discovery = "ready";
+  response.port = 80;
+  await refresh();
+  expect(pair.disabled).toBe(true);
+  response.port = 43210;
+  await refresh();
+  expect(node("service-address").textContent).toBe("127.0.0.1:43210");
+  expect(node("service-address").hidden).toBe(false);
+  expect(pair.disabled).toBe(false);
+  expect(document.documentElement.lang).toBe("zh-CN");
+  expect(node("status").textContent).toBe("等待配对");
+  const switchLanguage = () => node("language").listeners.click!({ isTrusted: true });
+  const count = actions.length;
+  switchLanguage();
+  expect(node("status").textContent).toBe("Ready to pair");
+  expect(pair.textContent).toBe("Allow pairing");
+  expect(pair.disabled).toBe(false);
+  expect(window.localStorage.getItem("thunder-mcp.ui.language")).toBe("en");
+  expect(actions).toHaveLength(count);
+  unavailable = true;
+  await refresh();
+  expect(pair.disabled).toBe(true);
+  expect(node("service-address").hidden).toBe(true);
+  expect(node("error").hidden).toBe(false);
+  expect(node("error").textContent).toContain("Retrying automatically");
+  switchLanguage();
+  expect(node("error").textContent).toContain("正在自动重试");
+  expect(pair.disabled).toBe(true);
+  unavailable = false;
+  response.port = 38174;
+  await refresh();
+  expect(node("error").hidden).toBe(true);
+  expect(node("service-address").textContent).toBe("127.0.0.1:38174");
+  click(false);
+  document.hidden = true;
+  click();
+  document.hidden = false;
+  userActivation.isActive = false;
+  click();
+  userActivation.isActive = true;
+  window.top = {};
+  click();
+  window.top = window;
+  expect(actions.every(action => action.type === "status")).toBe(true);
+  const start = actions.length;
+  click();
+  switchLanguage();
+  expect(pair.textContent).toBe("Pairing…");
+  click();
+  await refresh();
+  expect(pair.disabled).toBe(true);
+  expect(actions.slice(start)).toEqual([{ type: "pair" }]);
+  complete.resolve();
+  await Bun.sleep(0);
+  expect(node("settings").hidden).toBe(true);
+  expect(node("actions").hidden).toBe(false);
+  expect(node("status").dataset.discovery).toBeUndefined();
+  click();
+  expect(actions.slice(start)).toEqual([{ type: "pair" }]);
+  node("tab-access").listeners.keydown!({ key: "ArrowLeft", preventDefault() {} });
+  expect(node("tab-connection").focused).toBe(true);
+  expect(node("tab-connection").ariaSelected).toBe("true");
+  expect(node("view-connection").hidden).toBe(false);
+  expect(node("paired-address").textContent).toBe("127.0.0.1:38174");
+  expect(node("tab-access").tabIndex).toBe(-1);
+  node("tab-connection").listeners.keydown!({ key: "Home", preventDefault() {} });
+  expect(node("tab-access").tabIndex).toBe(0);
+  expect(node("offline").hidden).toBe(false);
+  node("go-connection").listeners.click!({ isTrusted: true });
+  expect(node("offline").hidden).toBe(true);
+  window.confirm = () => false;
+  node("disconnect").listeners.click!({ isTrusted: true });
+  window.confirm = () => true;
+  node("disconnect").listeners.click!({ isTrusted: false });
+  expect(actions.slice(start)).toEqual([{ type: "pair" }]);
+  node("disconnect").listeners.click!({ isTrusted: true });
+  await Bun.sleep(0);
+  expect(node("settings").hidden).toBe(false);
+  expect(node("view-access").hidden).toBe(false);
+  expect(node("view-connection").hidden).toBe(true);
+  expect(pair.disabled).toBe(false);
+  expect(actions.slice(start)).toEqual([{ type: "pair" }, { type: "disconnect" }]);
+});
+
 test("settings only requests a specific optional permission on a genuine button click", async () => {
   expect(manifest.optional_permissions).toEqual([...OPTIONAL_PERMISSIONS]);
   for (const permission of OPTIONAL_PERMISSIONS) expect(manifest.permissions).not.toContain(permission);
@@ -271,8 +443,11 @@ test("settings only requests a specific optional permission on a genuine button 
       remove: async ({ permissions }: { permissions: string[] }) => permissions.forEach(p => granted.delete(p)),
     },
   };
-  runInNewContext(await bundle("options"), { document, messenger, setInterval() {} });
+  runInNewContext(await bundle("options"), { document, window: fakeWindow(), messenger, setTimeout, clearTimeout, setInterval() {} });
   await Bun.sleep(0);
+  node("tab-permissions").listeners.click!({ isTrusted: true });
+  expect(node("view-permissions").hidden).toBe(false);
+  expect(node("view-access").hidden).toBe(true);
   for (const [id, permission] of [
     ["move", "messagesMove"], ["update", "messagesUpdate"], ["delete", "messagesDelete"],
   ] as const) {
@@ -281,14 +456,20 @@ test("settings only requests a specific optional permission on a genuine button 
     expect(granted.size).toBe(0);
     click({ isTrusted: true });
     await Bun.sleep(0);
+    expect(node("toggle-" + id).ariaChecked).toBe("true");
     expect([...granted]).toEqual([permission]);
     click({ isTrusted: true });
     await Bun.sleep(0);
+    expect(node("toggle-" + id).ariaChecked).toBe("false");
     expect(granted.size).toBe(0);
   }
   const toggleSend = node("toggle-send");
   const toggleDraft = node("toggle-draft");
   expect(toggleSend.disabled).toBe(true);
+  node("go-confirmation").listeners.click!({ isTrusted: true });
+  expect(node("view-confirmation").hidden).toBe(false);
+  expect(node("tab-confirmation").focused).toBe(true);
+  node("tab-permissions").listeners.click!({ isTrusted: true });
   toggleSend.listeners.click!({ isTrusted: true });
   expect(granted.size).toBe(0);
   toggleDraft.listeners.click!({ isTrusted: true });

@@ -1,4 +1,7 @@
-import { DEFAULT_PORT, pairingKeySchema } from "@thunder-mcp/protocol";
+import {
+  DEFAULT_PORT, NATIVE_HOST, PROTOCOL_VERSION, nativeReplySchema, pairingKeySchema,
+  type NativeReply, type NativeRequest,
+} from "@thunder-mcp/protocol";
 import { BridgeClient } from "./bridge/client";
 import { createMailSession } from "./mail";
 import { confirmations } from "./confirmation";
@@ -13,6 +16,36 @@ const { runtime, storage } = messenger;
 let client: BridgeClient;
 let pairing: Pairing | undefined;
 let needsNewConsent = false;
+let discovery: Exclude<NativeReply, { state: "paired" }> | undefined;
+let refreshAt = 0;
+let browserVersion: string;
+
+async function askHelper(action: { type: "discover" } | { type: "pair"; port: number }): Promise<NativeReply> {
+  const request: NativeRequest = {
+    ...action, version: PROTOCOL_VERSION, origin: runtime.getURL("").replace(/\/$/, ""),
+    extensionVersion: runtime.getManifest().version, thunderbirdVersion: browserVersion,
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const response = await Promise.race([
+      runtime.sendNativeMessage(NATIVE_HOST, request),
+      new Promise(resolve => { timer = setTimeout(() => resolve({ state: "offline" }), 5000); }),
+    ]);
+    return nativeReplySchema.safeParse(response).data ?? { state: "untrusted" };
+  } catch {
+    return { state: "missing" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function discover() {
+  if (discovery && Date.now() < refreshAt) return;
+  const result = await askHelper({ type: "discover" });
+  // Cache only a public endpoint or a failure. Each approval rechecks the server.
+  discovery = result.state === "paired" ? { state: "untrusted" } : result;
+  refreshAt = Date.now() + (discovery.state === "ready" ? 10_000 : 3000);
+}
 
 function isPairing(value: unknown): value is Pairing {
   if (typeof value !== "object" || !value) return false;
@@ -23,8 +56,9 @@ function isPairing(value: unknown): value is Pairing {
 }
 
 async function initialize() {
+  browserVersion = (await runtime.getBrowserInfo()).version;
   client = new BridgeClient({
-    thunderbirdVersion: (await runtime.getBrowserInfo()).version,
+    thunderbirdVersion: browserVersion,
     extensionVersion: runtime.getManifest().version,
   }, undefined, createMailSession);
   const saved = await storage.local.get("pairing");
@@ -43,6 +77,7 @@ async function initialize() {
 }
 
 async function unpair() {
+  discovery = undefined;
   client.disconnect();
   await storage.local.remove("pairing");
   pairing = undefined;
@@ -76,14 +111,25 @@ messenger.permissions.onRemoved.addListener(change => {
 
 async function handle(action: SettingsAction): Promise<SettingsStatus> {
   switch (action.type) {
-    case "pair":
-      if (pairing || !isPairing(action.pairing)) throw new Error("配对参数无效或已配对");
+    case "status":
+      if (!pairing) await discover();
+      break;
+    case "pair": {
+      if (pairing || Object.keys(action).length !== 1 || discovery?.state !== "ready") {
+        throw new Error("请先发现本机服务");
+      }
+      const { port } = discovery;
+      discovery = undefined;
+      const result = await askHelper({ type: "pair", port });
+      if (result.state !== "paired" || result.port !== port) throw new Error("无法确认本机服务身份");
+      const next: Pairing = { port, pairingKey: result.pairingKey, consent: true, consentVersion: CONSENT_VERSION };
       await confirmations.reset();
-      await storage.local.set({ pairing: action.pairing });
-      pairing = action.pairing;
+      await storage.local.set({ pairing: next });
+      pairing = next;
       needsNewConsent = false;
       client.connect(pairing);
       break;
+    }
     case "disconnect":
       await unpair();
       break;
@@ -97,7 +143,9 @@ async function handle(action: SettingsAction): Promise<SettingsStatus> {
   }
 
   // Never return a saved key to the settings page.
-  return { port: pairing?.port ?? DEFAULT_PORT, paired: !!pairing, needsNewConsent, state: client.state,
+  const port = pairing?.port ?? (discovery?.state === "ready" ? discovery.port : DEFAULT_PORT);
+  return { port, paired: !!pairing, discovery: pairing ? undefined : discovery?.state ?? "searching",
+    needsNewConsent, state: client.state,
     confirmations: confirmations.current(), accessRevision: client.accessRevision };
 }
 
@@ -129,7 +177,7 @@ runtime.onMessage.addListener((message, sender) => {
 });
 runtime.onInstalled.addListener(({ reason }) => {
   void queue.then(() => {
-    if (reason === "install" || (reason === "update" && needsNewConsent)) {
+    if (reason === "install" || (reason === "update" && !pairing)) {
       return runtime.openOptionsPage();
     }
   });

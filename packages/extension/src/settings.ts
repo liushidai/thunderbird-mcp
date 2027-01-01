@@ -1,5 +1,5 @@
 import type { BridgeState } from "./bridge/client";
-import type { AdminCommand } from "@thunder-mcp/protocol";
+import type { AdminCommand, DiscoveryState } from "@thunder-mcp/protocol";
 import type { ConfirmationAction, ConfirmationPolicy } from "./confirmation";
 
 export const CONSENT_VERSION = 4;
@@ -24,9 +24,10 @@ export interface AccessAction {
 export type SettingsAction =
   | ConfirmationAction
   | { type: "status" | "reconnect" | "disconnect" }
-  | { type: "pair"; pairing: Pairing };
+  | { type: "pair" };
 
 export interface SettingsStatus {
+  discovery?: DiscoveryState;
   port: number;
   paired: boolean;
   needsNewConsent: boolean;

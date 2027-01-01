@@ -1,10 +1,9 @@
 import { timingSafeEqual } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
-
-const mozOrigin = /^moz-extension:\/\/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+import { extensionOriginPattern } from "@thunder-mcp/protocol";
 
 export function isExtensionOrigin(origin: string | null): origin is string {
-  return !!origin && mozOrigin.test(origin);
+  return !!origin && extensionOriginPattern.test(origin);
 }
 
 export function authorized(request: Request, token: string) {
@@ -30,9 +29,13 @@ export class OriginPin {
     }
   }
 
+  accepts(origin: string) {
+    return isExtensionOrigin(origin) && (!this.origin || this.origin === origin);
+  }
+
   claim(origin: string) {
-    if (!isExtensionOrigin(origin)) return false;
-    if (this.origin) return this.origin === origin;
+    if (!this.accepts(origin)) return false;
+    if (this.origin) return true;
     if (this.file) writeFileSync(this.file, origin + "\n", { flag: "wx", mode: 0o600 });
     this.origin = origin;
     return true;

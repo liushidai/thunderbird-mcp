@@ -1,11 +1,13 @@
 // Optional, opt-in smoke test. Run with bun run test:thunderbird.
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, normalize, resolve, sep } from "node:path";
-import { commands, downloadOutput, receiptSchema, type Receipt } from "@thunder-mcp/protocol";
+import { commands, downloadOutput, NATIVE_HOST, receiptSchema, type Receipt } from "@thunder-mcp/protocol";
+import { compileHelper, helperConfig } from "../../scripts/build-helper";
+import { registerNativeHost, unregisterNativeHost } from "../../scripts/native-registration";
 import { arrivingSubjects, destination, fixtureControl, mailbox, makeDriver, makeSeeder, prepareProfile } from "./fixtures";
 import manifest from "../../packages/extension/manifest.json";
 import { startServer } from "../../packages/server/src/http";
@@ -387,9 +389,18 @@ async function smoke(dir: string, smtp: ReturnType<typeof smtpSink>) {
     const pairingKey = randomBytes(32).toString("hex");
     const token = randomBytes(32).toString("hex");
     const downloadDir = join(dir, "downloads");
-    const bridge = startServer({ port: 0, token, pairingKey, downloadDir });
+    const host = helperConfig(local, NATIVE_HOST + ".test_" + randomBytes(16).toString("hex"), dir);
+    compileHelper(host);
+    const pinFile = join(local, "extension.origin");
+    const bridge = startServer({ port: 0, token, pairingKey, downloadDir, pinFile });
     const control = fixtureControl();
     try {
+      const configFile = join(local, "config.json");
+      const offline = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
+      const closedPort = offline.port;
+      await offline.stop(true);
+      writeFileSync(configFile, JSON.stringify({ port: closedPort, token, pairingKey }), { flag: "wx" });
+      registerNativeHost(host);
       async function seedMail(late = false) {
         const seed = makeSeeder(dir, control.url, late);
         assert.equal((await command("Addon:Install", { path: seed.path, temporary: true })).value, seed.id);
@@ -401,10 +412,31 @@ async function smoke(dir: string, smtp: ReturnType<typeof smtpSink>) {
       }
       await seedMail();
 
-      const { id, path } = makeDriver(dir, xpi, control.url, bridge.port, pairingKey);
+      assert(!existsSync(pinFile) && !bridge.status().connected);
+      const { id, path } = makeDriver(dir, xpi, control.url, bridge.port, host.name);
       assert.equal((await command("Addon:Install", { path, temporary: true })).value, id);
+      await waitFor(() => control.ready("offline"), "offline service detection");
+      assert(!existsSync(pinFile) && !bridge.status().connected);
+      writeFileSync(configFile, JSON.stringify({ port: bridge.port, token, pairingKey }));
       await waitFor(() => control.ready("paired") && bridge.status().connected, "options pairing");
       assert.equal(bridge.status().extensionVersion, manifest.version);
+      assert(existsSync(pinFile));
+      console.log("Verified offline recovery, automatic discovery, synthetic click rejection and pairing via the isolated native host");
+      const entry = Bun.spawnSync([host.executable, "mcp-config", "default"], { cwd: dir, timeout: 10_000 });
+      assert.equal(entry.exitCode, 0, entry.stderr.toString());
+      assert(!entry.stdout.includes(token) && !entry.stdout.includes(pairingKey));
+      const spec = JSON.parse(entry.stdout.toString());
+      assert.equal(spec.command, host.executable);
+      assert.equal(spec.args[0], "stdio");
+      const statusCall = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "mail_status", arguments: {} } };
+      const stdio = Bun.spawn([spec.command, ...spec.args], {
+        cwd: dir, timeout: 10_000, stdin: Buffer.from(JSON.stringify(statusCall) + "\n"), stdout: "pipe", stderr: "pipe",
+      });
+      const output = await new Response(stdio.stdout).text();
+      assert.equal(await stdio.exited, 0, await new Response(stdio.stderr).text());
+      assert(!output.includes(token) && !output.includes(pairingKey));
+      assert.equal(JSON.parse(output).result.structuredContent.connected, true);
+      console.log("AI quick setup verified mail_status through the registered stdio helper");
       await checkMail(bridge.port, token, capabilities.browserVersion, control, downloadDir, smtp, () => seedMail(true));
 
       control.disconnect();
@@ -412,6 +444,7 @@ async function smoke(dir: string, smtp: ReturnType<typeof smtpSink>) {
       await command("Addon:Uninstall", { id });
       console.log("Isolated options page paired and disconnected successfully");
     } finally {
+      unregisterNativeHost(host);
       await Promise.all([bridge.stop(), control.stop()]);
     }
     await command("Marionette:Quit");

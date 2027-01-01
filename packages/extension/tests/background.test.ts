@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { runInNewContext } from "node:vm";
 import { join } from "node:path";
-import { makeProof, nonce, type AdminResult } from "@thunder-mcp/protocol";
+import { makeProof, nonce, NATIVE_HOST, PROTOCOL_VERSION, type AdminResult, type NativeRequest } from "@thunder-mcp/protocol";
 import type { AccessAction, SettingsAction, SettingsStatus } from "../src/settings";
 import type { ReviewAction, ReviewItem } from "../src/review";
 import manifest from "../manifest.json";
@@ -13,6 +13,76 @@ const build = await Bun.build({
   throw: true,
 });
 const background = await build.outputs[0]!.text();
+
+test("existing v1.1 consent reconnects without a helper and a failed new approval never saves credentials", async () => {
+  const origin = "moz-extension://" + crypto.randomUUID();
+  const sender = { id: "test", url: origin + "/options/index.html" };
+  const port = 42123;
+  const saved = { port, pairingKey: nonce(), consent: true, consentVersion: 4 };
+  const storage: Record<string, unknown> = { pairing: saved };
+  const calls: string[] = [];
+  const sockets: string[] = [];
+  let receive!: (action: SettingsAction, from: typeof sender) => Promise<SettingsStatus>;
+  let now = 0;
+  let reply: unknown;
+  const messenger = {
+    runtime: {
+      id: sender.id,
+      getURL: (path: string) => origin + "/" + path,
+      getManifest: () => manifest,
+      getBrowserInfo: async () => ({ version: "162.0" }),
+      sendNativeMessage: async (_name: string, request: NativeRequest) => {
+        calls.push(request.type);
+        if (!reply) throw new Error("not installed");
+        return reply;
+      },
+      onInstalled: { addListener() {} },
+      onMessage: { addListener: (listener: typeof receive) => { receive = listener; } },
+    },
+    permissions: {
+      getAll: async () => ({ permissions: [] }),
+      onAdded: { addListener() {} }, onRemoved: { addListener() {} },
+    },
+    storage: { local: {
+      get: async () => storage,
+      set: async (data: object) => Object.assign(storage, data),
+      remove: async (key: string) => delete storage[key],
+    } },
+  };
+  runInNewContext(background, {
+    messenger, crypto, TextEncoder, AbortController, setTimeout, clearTimeout, setInterval, clearInterval,
+    Date: class extends Date { static now() { return now; } },
+    WebSocket: class { constructor(url: string) { sockets.push(url); } close() {} },
+  });
+  const status = () => receive({ type: "status" }, sender);
+  const pair = () => receive({ type: "pair" }, sender);
+  expect(await status()).toMatchObject({ paired: true, port, state: "connecting" });
+  expect(calls).toEqual([]);
+  expect(sockets).toEqual([`ws://127.0.0.1:${port}/bridge`]);
+  await receive({ type: "disconnect" }, sender);
+  expect((await status()).discovery).toBe("missing");
+  await expect(pair()).rejects.toThrow();
+  reply = { state: "paired", port, pairingKey: saved.pairingKey };
+  now += 5000;
+  expect((await status()).discovery).toBe("untrusted");
+  expect(JSON.stringify(await status())).not.toContain(saved.pairingKey);
+  await expect(pair()).rejects.toThrow();
+  for (const invalid of [
+    { state: "paired", port: port + 1, pairingKey: saved.pairingKey },
+    { state: "paired", port, pairingKey: "bad" },
+    { state: "paired", port, pairingKey: saved.pairingKey, token: nonce() },
+    { state: "offline" },
+  ]) {
+    now += 5000;
+    reply = { state: "ready", port };
+    expect((await status()).discovery).toBe("ready");
+    reply = invalid;
+    await expect(pair()).rejects.toThrow();
+    await expect(pair()).rejects.toThrow();
+    expect(storage.pairing).toBeUndefined();
+    expect(sockets.length).toBe(1);
+  }
+});
 
 test("only the settings page can pair, invalid server proofs disclose nothing, disconnect forgets keys", async () => {
   const sockets: MockSocket[] = [];
@@ -31,7 +101,9 @@ test("only the settings page can pair, invalid server proofs disclose nothing, d
       this.onclose({ code });
     }
   }
-  const sender = { id: "test", url: "moz-extension://test/options/index.html" };
+  const origin = "moz-extension://" + crypto.randomUUID();
+  const sender = { id: "test", url: origin + "/options/index.html" };
+  const nativeCalls: NativeRequest[] = [];
   const legacyPairing = { port: 38173, pairingKey: "aa".repeat(32), consent: true } as const;
   const pairing = { ...legacyPairing, consentVersion: 4 } as const;
   const oldReadOnly = { ...legacyPairing, consentVersion: 2 };
@@ -47,7 +119,13 @@ test("only the settings page can pair, invalid server proofs disclose nothing, d
   const messenger = {
     runtime: {
       id: sender.id,
-      getURL: (path: string) => "moz-extension://test/" + path,
+      getURL: (path: string) => origin + "/" + path,
+      sendNativeMessage: async (name: string, message: NativeRequest) => {
+        if (name !== NATIVE_HOST) throw new Error();
+        nativeCalls.push(message);
+        if (message.type === "discover") return { state: "ready", port: pairing.port };
+        return { state: "paired", port: pairing.port, pairingKey: pairing.pairingKey };
+      },
       getManifest: () => manifest,
       getBrowserInfo: async () => ({ version: "162.0" }),
       onInstalled: { addListener() {} },
@@ -79,23 +157,31 @@ test("only the settings page can pair, invalid server proofs disclose nothing, d
     setTimeout, clearTimeout, setInterval, clearInterval,
   });
   const status = () => receive({ type: "status" }, sender)!;
-  const pair: SettingsAction = { type: "pair", pairing };
+  const pair: SettingsAction = { type: "pair" };
   try {
-    expect(await status()).toMatchObject({ paired: false, needsNewConsent: true });
+    await expect(receive(pair, sender)!).rejects.toThrow();
+    expect(await status()).toMatchObject({ paired: false, discovery: "ready", port: pairing.port, needsNewConsent: true });
+    expect(JSON.stringify(await status())).not.toContain(pairing.pairingKey);
     expect(storage.pairing).toBeUndefined();
     expect(grants.size).toBe(0);
-    for (const rejected of [legacyPairing, oldReadOnly, { ...pairing, consent: false }]) {
+    for (const rejected of [legacyPairing, oldReadOnly, pairing, { ...pairing, consent: false }]) {
       await expect(receive({ type: "pair", pairing: rejected } as SettingsAction, sender)!).rejects.toThrow();
     }
     expect(receive(pair, { ...sender, url: "https://example.com/" })).toBeUndefined();
     expect(receive(pair, { ...sender, id: "other" })).toBeUndefined();
+    expect(receive(pair, { ...sender, frameId: 1 })).toBeUndefined();
+    expect(nativeCalls).toEqual([{ type: "discover", version: PROTOCOL_VERSION, origin,
+      extensionVersion: manifest.version, thunderbirdVersion: "162.0" }]);
     expect(sockets).toHaveLength(0);
     await receive(pair, sender);
     expect((await status()).needsNewConsent).toBe(false);
     expect(storage.pairing).toEqual(pairing);
+    expect(nativeCalls).toHaveLength(2);
+    expect(nativeCalls[1]).toEqual({ ...nativeCalls[0]!, type: "pair", port: pairing.port });
+    await expect(receive(pair, sender)!).rejects.toThrow();
     for (const permission of manifest.optional_permissions) grants.add(permission);
     const automatic = { type: "confirmation", kind: "delete", required: false } as const;
-    expect(receive(automatic, { ...sender, url: "moz-extension://test/review/index.html" })).toBeUndefined();
+    expect(receive(automatic, { ...sender, url: origin + "/review/index.html" })).toBeUndefined();
     expect(receive(automatic, { ...sender, frameId: 1 })).toBeUndefined();
     expect((await status()).confirmations).toEqual({ trash: true, delete: true, emptyTrash: true });
     expect((await receive(automatic, sender)!).confirmations.delete).toBe(false);
@@ -134,7 +220,7 @@ test("only the settings page can pair, invalid server proofs disclose nothing, d
     await second.onmessage({ data: JSON.stringify({ type: "challenge", serverNonce, proof }) });
     await second.onmessage({ data: JSON.stringify({ type: "ready" }) });
     expect((await status()).state).toBe("connected");
-    const review = { ...sender, url: "moz-extension://test/review/index.html" };
+    const review = { ...sender, url: origin + "/review/index.html" };
     const list = { type: "review.list" } as const;
     expect(receive(list, sender)).toBeUndefined();
     expect(receive(pair, review)).toBeUndefined();

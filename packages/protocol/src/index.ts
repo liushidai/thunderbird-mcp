@@ -6,6 +6,7 @@ export * from "./admin";
 
 export const PROTOCOL_VERSION = 6;
 export const DEFAULT_PORT = 38173;
+export const NATIVE_HOST = "net.thundermcp.pairing";
 
 const hex32 = z.string().regex(/^[0-9a-f]{64}$/);
 export const pairingKeySchema = hex32;
@@ -41,6 +42,27 @@ export const serverFrameSchema = z.union([
   z.strictObject({ type: z.literal("adminResult"), requestId: z.uuid(), result: adminResultSchema }),
   z.strictObject({ type: z.literal("ping") }),
 ]);
+
+const localPort = z.int().min(1024).max(65535);
+export const extensionOriginPattern = /^moz-extension:\/\/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+const discoveryRequest = z.strictObject({
+  origin: z.string().regex(extensionOriginPattern),
+  thunderbirdVersion: softwareVersion, extensionVersion: softwareVersion,
+  version: z.int().positive(),
+});
+// Native pipe messages are never valid WebSocket frames or MCP tools.
+export const nativeRequestSchema = z.discriminatedUnion("type", [
+  discoveryRequest.extend({ type: z.literal("discover") }),
+  discoveryRequest.extend({ type: z.literal("pair"), port: localPort }),
+]);
+export const nativeReplySchema = z.discriminatedUnion("state", [
+  z.strictObject({ state: z.enum(["offline", "mismatch", "untrusted", "in_use", "missing"]) }),
+  z.strictObject({ state: z.literal("ready"), port: localPort }),
+  z.strictObject({ state: z.literal("paired"), port: localPort, pairingKey: pairingKeySchema }),
+]);
+export type NativeRequest = z.infer<typeof nativeRequestSchema>;
+export type NativeReply = z.infer<typeof nativeReplySchema>;
+export type DiscoveryState = Exclude<NativeReply["state"], "paired"> | "searching";
 
 export type Hello = z.infer<typeof helloSchema>;
 export type ClientFrame = z.infer<typeof clientFrameSchema>;

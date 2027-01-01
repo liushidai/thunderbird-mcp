@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Thunder MCP · 确认邮件操作</title>
+    <title data-en="Thunder MCP · Review mail actions">Thunder MCP · 确认邮件操作</title>
     <link rel="stylesheet" href="style.css" />
     <script defer src="index.js"></script>
   </head>
@@ -15,13 +15,14 @@
           <path fill="white" d="M24 5 9 22h9l-2 13 15-18h-9z" />
         </svg>
         <strong>Thunder MCP</strong>
-        <button id="refresh" type="button">刷新列表</button>
+        <button type="button" id="language" class="quiet" lang="en">English</button>
+        <button id="refresh" type="button" data-en="Refresh list">刷新列表</button>
       </header>
       <section id="picker" hidden aria-labelledby="picker-label">
-        <label id="picker-label" for="requests">有多个待确认操作，请选择要核对的请求</label>
+        <label id="picker-label" for="requests" data-en="Choose a pending request to review">有多个待确认操作，请选择要核对的请求</label>
         <select id="requests" autocomplete="off"></select>
       </section>
-      <p id="status" role="status">正在读取待确认操作…</p>
+      <p id="status" role="status" data-en="Loading pending requests…">正在读取待确认操作…</p>
       <section id="review" hidden aria-labelledby="title">
         <div class="row">
           <h1 id="title"></h1>
@@ -29,44 +30,44 @@
         </div>
         <p id="delete-warning" role="alert" hidden></p>
         <dl>
-          <div><dt>请求来源</dt><dd id="client"></dd></div>
-          <div><dt>邮箱账户</dt><dd id="account"></dd></div>
-          <div><dt>原文件夹</dt><dd id="folder"></dd></div>
-          <div><dt>目标文件夹</dt><dd id="destination"></dd></div>
-          <div><dt>操作编号</dt><dd id="operation"></dd></div>
+          <div><dt data-en="Client">请求来源</dt><dd id="client"></dd></div>
+          <div><dt data-en="Account">邮箱账户</dt><dd id="account"></dd></div>
+          <div><dt data-en="Source folder">原文件夹</dt><dd id="folder"></dd></div>
+          <div><dt data-en="Destination">目标文件夹</dt><dd id="destination"></dd></div>
+          <div><dt data-en="Operation ID">操作编号</dt><dd id="operation"></dd></div>
         </dl>
         <p id="details" hidden></p>
         <div id="compose" hidden>
           <dl>
-            <div><dt>发件人</dt><dd id="from"></dd></div>
-            <div><dt>收件人</dt><dd id="to"></dd></div>
-            <div><dt>抄送</dt><dd id="cc"></dd></div>
-            <div><dt>密送</dt><dd id="bcc"></dd></div>
-            <div><dt>主题</dt><dd id="subject"></dd></div>
+            <div><dt data-en="From">发件人</dt><dd id="from"></dd></div>
+            <div><dt data-en="To">收件人</dt><dd id="to"></dd></div>
+            <div><dt data-en="Cc">抄送</dt><dd id="cc"></dd></div>
+            <div><dt data-en="Bcc">密送</dt><dd id="bcc"></dd></div>
+            <div><dt data-en="Subject">主题</dt><dd id="subject"></dd></div>
           </dl>
-          <h2>邮件正文</h2>
+          <h2 data-en="Message body">邮件正文</h2>
           <div id="body"></div>
         </div>
-        <ol id="messages" aria-label="邮件清单"></ol>
+        <ol id="messages" aria-label="邮件清单" data-en-aria-label="Message list"></ol>
         <p id="notice"></p>
         <div id="send-confirmation" hidden>
           <label class="consent">
             <input id="confirm-send" type="checkbox" autocomplete="off" />
-            <span>我已核对发件人、所有收件人和邮件内容，同意立即发送。</span>
+            <span data-en="I’ve checked the sender, all recipients and the message content. I agree to send it now.">我已核对发件人、所有收件人和邮件内容，同意立即发送。</span>
           </label>
         </div>
         <div id="delete-confirmation" hidden>
           <label class="consent">
             <input id="confirm-delete" type="checkbox" autocomplete="off" aria-describedby="delete-warning" />
-            <span>我已核对账户、文件夹和删除数量，知晓永久删除无法撤销。</span>
+            <span data-en="I’ve checked the account, folder and number of messages. I understand that permanent deletion cannot be undone.">我已核对账户、文件夹和删除数量，知晓永久删除无法撤销。</span>
           </label>
         </div>
         <div class="buttons">
-          <button type="button" id="reject" disabled>拒绝</button>
-          <button type="button" id="approve" disabled>确认</button>
+          <button type="button" id="reject" disabled data-en="Reject">拒绝</button>
+          <button type="button" id="approve" disabled data-en="Approve">确认</button>
         </div>
       </section>
-      <footer>关闭此页面不会批准任何待确认的操作。</footer>
+      <footer data-en="Closing this page leaves all pending requests unapproved.">关闭此页面不会批准任何待确认的操作。</footer>
     </main>
   </body>
 </html>

@@ -5,6 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { isExtensionOrigin } from "../../packages/server/src/auth";
+import { NATIVE_HOST } from "@thunder-mcp/protocol";
 
 export const mailbox = "ThunderSmoke";
 export const destination = "SmokeDestination";
@@ -118,12 +119,14 @@ export function makeSeeder(dir: string, url: string, late = false) {
 }
 
 // Only the isolated test copy gets pre-granted permissions and UI drivers.
-// Its production background and the packaged XPI remain untouched.
-export function makeDriver(dir: string, xpi: string, url: string, port: number, key: string) {
+// Redirect the background to the private test host. The driver never gets a secret.
+export function makeDriver(dir: string, xpi: string, url: string, port: number, host: string) {
   const files = unzipSync(readFileSync(xpi));
   const manifest = JSON.parse(strFromU8(files["manifest.json"]!));
-  const id = `{${randomUUID()}}`;
-  manifest.browser_specific_settings.gecko.id = id;
+  const id = manifest.browser_specific_settings.gecko.id;
+  const background = strFromU8(files["background.js"]!);
+  assert(background.includes(NATIVE_HOST) && host.startsWith(NATIVE_HOST + ".test_"));
+  files["background.js"] = strToU8(background.replaceAll(NATIVE_HOST, host));
   const grant = ["messagesDelete", "messagesMove", "messagesUpdate", "compose", "compose.save", "compose.send"];
   for (const permission of grant) {
     assert(manifest.optional_permissions.includes(permission));
@@ -152,27 +155,91 @@ export function makeDriver(dir: string, xpi: string, url: string, port: number, 
           for (const tab of await messenger.tabs.query({type: "messageCompose"})) {
             await messenger.tabs.remove(tab.id);
           }
+          el("tab-connection").click();
           el("disconnect").click();
+          if (!(await messenger.runtime.sendMessage({ type: "status" })).paired) throw new Error("Synthetic unpair accepted");
+          await messenger.runtime.sendMessage({ type: "disconnect" });
         } catch (e) {
           control.send("error: " + e.message);
         }
       };
       control.onopen = () => {
         let submitted = false;
-        const poll = setInterval(() => {
+        const poll = setInterval(async () => {
           const state = el("status").dataset.state;
+          const discovery = el("status").dataset.discovery;
+          if (!submitted && discovery === "offline" && el("pair").disabled) {
+            control.send("offline");
+            return;
+          }
+          if (!submitted && discovery && !["searching", "ready"].includes(discovery)) {
+            clearInterval(poll);
+            control.send("error: Unexpected discovery result " + discovery);
+            return;
+          }
           if (!submitted && state === "disconnected" && !el("pair").disabled) {
             submitted = true;
-            el("port").value = "${port}";
-            el("key").value = "${key}";
-            el("consent").checked = true;
-            el("pair").click();
+            try {
+              if (discovery !== "ready" || !el("service-address").textContent.includes("127.0.0.1:${port}") ||
+                  document.querySelector("#port, #key, #consent, input[type=file]")) throw new Error("Invalid discovery UI");
+              if (document.documentElement.lang !== "zh-CN" || el("pair").textContent !== "允许配对" ||
+                  el("language").textContent !== "English") throw new Error("Expected Chinese on a fresh profile");
+              el("language").click();
+              if (document.documentElement.lang !== "en" || el("pair").textContent !== "Allow pairing" ||
+                  !document.title.includes("Local connection") || el("status").textContent !== "Ready to pair" ||
+                  el("client-list").getAttribute("aria-label") !== "Select a client" ||
+                  !el("client-id").placeholder.includes("e.g.")) throw new Error("English pairing UI is incomplete");
+              el("language").click();
+              el("pair").click();
+              const status = await messenger.runtime.sendMessage({ type: "status" });
+              if (status.paired || status.pairingKey || status.token) throw new Error("Synthetic click was accepted");
+              // Marionette cannot issue trusted clicks in privileged tabs. Exercise
+              // the same settings-only request after checking the real click guard.
+              await messenger.runtime.sendMessage({ type: "pair" });
+            } catch (e) {
+              clearInterval(poll);
+              control.send("error: " + e.message);
+            }
           } else if (state === "connected" && !el("access-controls").disabled && el("client-list").value === "default") {
             clearInterval(poll);
             if (!el("endpoint").textContent.endsWith(":${port}/mcp") ||
                 !el("setup-preview").textContent.includes("<TOKEN>") || window.top !== window ||
                 !el("confirmation-status-delete").textContent.includes("每批确认")) {
               control.send("error: Invalid access panel or default deletion policy");
+              return;
+            }
+            const preview = el("setup-preview").textContent;
+            if (el("manual-setup").open || !el("scope-project").checked ||
+                !el("setup-prompt").textContent.includes("只在当前项目") ||
+                !el("setup-prompt").textContent.includes("mcp-config default") ||
+                !el("setup-prompt").getBoundingClientRect().height) {
+              control.send("error: Project setup prompt did not appear by default");
+              return;
+            }
+            el("scope-global").click();
+            el("manual-setup").querySelector("summary").click();
+            if (!el("setup-prompt").textContent.includes("所有项目") ||
+                !el("setup-preview").querySelector(".syntax-variable") ||
+                !el("setup-preview").getBoundingClientRect().height) {
+              control.send("error: Global scope or manual setup was unavailable");
+              return;
+            }
+            for (const id of ["permissions", "confirmation", "connection", "access"]) {
+              el("tab-" + id).click();
+              if (el("tab-" + id).getAttribute("aria-selected") !== "true" ||
+                  document.querySelectorAll('[role="tabpanel"]:not([hidden])').length !== 1 ||
+                  el("view-" + id).hidden) {
+                control.send("error: Incorrect settings tab " + id);
+                return;
+              }
+            }
+            el("language").click();
+            if (el("status").textContent !== "Connected" || el("toggle-access").textContent !== "Pause access" ||
+                el("setup-preview").textContent !== preview ||
+                !el("setup-prompt").textContent.includes("global MCP settings for all projects") ||
+                !el("confirmation-status-delete").textContent.includes("Ask for each batch") ||
+                /[\u4e00-\u9fff]/.test(el("actions").textContent)) {
+              control.send("error: Incomplete translation or changed client settings");
               return;
             }
             control.send("paired");
@@ -196,6 +263,15 @@ export function makeDriver(dir: string, xpi: string, url: string, port: number, 
           if (list.length !== 1 || item.operationId !== operationId || item.kind !== kind) {
             throw new Error("Expected one pending review for the requested operation");
           }
+          const el = id => document.getElementById(id);
+          if (document.documentElement.lang !== "en" || el("reject").textContent !== "Reject" ||
+              /[\u4e00-\u9fff]/.test(el("title").textContent + el("notice").textContent)) {
+            throw new Error("Review did not inherit the selected language");
+          }
+          const approvalBlocked = el("approve").disabled;
+          el("language").click();
+          if (el("reject").textContent !== "拒绝" || el("operation").textContent !== operationId ||
+              el("approve").disabled !== approvalBlocked) throw new Error("Changing language affected a review");
           if (kind === "delete" || kind === "emptyTrash") {
             if (kind === "emptyTrash" && (item.messages.length !== Math.min(20, item.total) ||
                 !document.getElementById("title").textContent.includes(item.total + " 封"))) {
@@ -212,6 +288,7 @@ export function makeDriver(dir: string, xpi: string, url: string, port: number, 
               throw new Error("A synthetic click must not enable irreversible actions");
             }
           }
+          el("language").click();
           const result = await messenger.runtime.sendMessage({
             type: "review.decide", reviewId: item.reviewId, decision,
           });
@@ -253,7 +330,7 @@ export function fixtureControl() {
   });
   return {
     url: `ws://127.0.0.1:${server.port}${path}`,
-    ready(expected: "seeded" | "delivered" | "paired" | "review" | "direct" | "restore" | `submitted:${string}`) {
+    ready(expected: "seeded" | "delivered" | "offline" | "paired" | "review" | "direct" | "restore" | `submitted:${string}`) {
       if (state.startsWith("error:")) throw new Error(state);
       return state === expected;
     },

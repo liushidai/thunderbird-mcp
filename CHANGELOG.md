@@ -2,6 +2,16 @@
 
 **简体中文** | [English](CHANGELOG.en.md)
 
+## 1.2.0（未发布）
+
+- 扩展设置分为“MCP 接入”“邮件权限”“删除确认”和“本机服务”。顶部可打开“待确认操作”。
+- “AI 快速配置”让本机 AI 通过配对助手配置 stdio，无需粘贴令牌或设置环境变量。默认仅配置当前项目，也可切换到全局。“手动配置”保留六种 HTTP 模板。
+- 扩展设置和操作确认页默认显示简体中文。点击右上角的 **English** 即可切换到英文，两个页面共用并记住语言选择。
+- 首次配对时，扩展自动发现本机端口并验证服务。阅读数据共享说明后，点击“允许配对”即可，无需输入端口、复制配对密钥或选择配置文件。服务离线时扩展会自动重试。
+- Windows 安装和卸载脚本分别为当前用户注册、注销 Thunderbird Native Messaging 配对助手。源码用户在 Windows、Linux 和 macOS 上可用 `bun run setup` 编译并注册助手，用 `bun run setup --unregister` 单独注销助手。
+- 扩展新增 `nativeMessaging` 权限。助手的注册清单只允许 Thunder MCP 扩展。配对密钥通过助手与扩展后台之间的专用管道读取，不经过设置页、HTTP 或 WebSocket。
+- 保留 1.1.0 的已有配对，沿用桥接协议 v6。客户端令牌、默认授权范围和删除确认规则保持不变。
+
 ## 1.1.0
 
 - 新增 `mail_delete_permanently_request` 和 `mail_empty_trash_request`，共 19 个 MCP 工具。桥接协议升级到 v6，请同步升级本机服务和 Thunderbird 扩展。

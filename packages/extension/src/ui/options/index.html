@@ -3,147 +3,305 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Thunder MCP · 本机连接</title>
+    <title data-en="Thunder MCP · Local connection">Thunder MCP · 本机连接</title>
     <link rel="stylesheet" href="style.css" />
     <script defer src="index.js"></script>
   </head>
-  <body>
-    <main>
-      <header>
-        <svg viewBox="0 0 40 40" aria-hidden="true" width="38" height="38">
-          <rect width="40" height="40" rx="12" fill="currentColor" />
-          <path fill="white" d="M24 5 9 22h9l-2 13 15-18h-9z" />
-        </svg>
-        <strong>Thunder MCP</strong>
-        <span id="version"></span>
-      </header>
-      <section aria-labelledby="heading">
-        <div class="row">
-          <h1 id="heading">本机连接</h1>
-          <span id="status" role="status">正在读取</span>
+  <body class="options">
+    <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+      <symbol id="i-copy" viewBox="0 0 24 24">
+        <rect x="9" y="9" width="12" height="12" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1"/>
+      </symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24">
+        <path d="M12 2 3.5 5v6c0 5 3.6 8.7 8.5 11 4.9-2.3 8.5-6 8.5-11V5zM8.4 11.8l2.4 2.4 4.8-5"/>
+      </symbol>
+      <symbol id="i-key" viewBox="0 0 24 24">
+        <path d="M14 14a6 6 0 1 0-4-4l-8 8v4h5v-3h3v-2z"/><circle cx="16" cy="8" r="1"/>
+      </symbol>
+      <symbol id="i-server" viewBox="0 0 24 24">
+        <rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><path d="M6 6.5h.1M6 17.5h.1M16 6.5h2M16 17.5h2"/>
+      </symbol>
+      <symbol id="i-lock" viewBox="0 0 24 24">
+        <rect x="4" y="10" width="16" height="11" rx="2"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 14v3"/>
+      </symbol>
+      <symbol id="i-plug" viewBox="0 0 24 24">
+        <path d="m13 3 8 8m-6-6 3-3m1 7 3-3M14 4l-4 4a3 3 0 0 0 0 4l2 2a3 3 0 0 0 4 0l4-4M2 22l5-5m-3-3 6 6m-4-4 3-3m-1 5 3-3"/>
+      </symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24">
+        <path d="M3 6h18M9 6V3h6v3M5 6l1 14q0 1 1 1h10q1 0 1-1l1-14M10 10v7m4-7v7"/>
+      </symbol>
+      <symbol id="i-info" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.3"/>
+      </symbol>
+    </svg>
+    <header class="topbar">
+      <div class="wrap">
+        <div class="brand">
+          <svg viewBox="0 0 40 40" aria-hidden="true" width="36" height="36">
+            <defs><linearGradient id="bolt" x2=".8" y2="1"><stop stop-color="#488cff"/><stop offset="1" stop-color="#154ecb"/></linearGradient></defs>
+            <rect width="40" height="40" rx="11" fill="url(#bolt)" />
+            <path fill="white" d="M24 5 9 22h9l-2 13 15-18h-9z" />
+          </svg>
+          <h1>Thunder MCP</h1>
+          <span id="version"></span>
         </div>
-        <p id="detail">正在检查 Thunderbird 扩展设置。</p>
-        <div id="actions" hidden>
+        <span id="status" role="status" data-en="Loading">正在读取</span>
+        <div class="top-tools">
+          <button id="review" class="quiet" type="button" hidden>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5H5v16h14V5h-4M9 13l2 2 4-5"/><rect x="9" y="3" width="6" height="4" rx="1"/></svg>
+            <span data-en="Pending requests">待确认操作</span>
+          </button>
+          <div class="locale">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4.5" ry="9.5"/><path d="M3 12h18"/></svg>
+            <button type="button" id="language" lang="en">English</button>
+          </div>
+        </div>
+      </div>
+    </header>
+    <main class="wrap">
+      <div id="actions" hidden>
+        <div class="tabs" role="tablist" aria-label="扩展设置" data-en-aria-label="Extension settings">
+          <button type="button" role="tab" id="tab-access" aria-controls="view-access" aria-selected="true">
+            <svg class="icon" aria-hidden="true"><use href="#i-plug"/></svg> <span data-en="MCP access">MCP 接入</span>
+          </button>
+          <button type="button" role="tab" id="tab-permissions" aria-controls="view-permissions" aria-selected="false" tabindex="-1">
+            <svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg> <span data-en="Mail permissions">邮件权限</span>
+          </button>
+          <button type="button" role="tab" id="tab-confirmation" aria-controls="view-confirmation" aria-selected="false" tabindex="-1">
+            <svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg> <span data-en="Deletion confirmations">删除确认</span>
+          </button>
+          <button type="button" role="tab" id="tab-connection" aria-controls="view-connection" aria-selected="false" tabindex="-1">
+            <svg class="icon" aria-hidden="true"><use href="#i-server"/></svg> <span data-en="Local service">本机服务</span>
+          </button>
+        </div>
+        <div id="offline" class="notice" hidden>
+          <span id="offline-detail"></span>
+          <button id="go-connection" type="button" class="quiet" data-en="Manage connection">管理连接</button>
+        </div>
+        <div id="view-access" role="tabpanel" aria-labelledby="tab-access">
           <div id="access-panel" hidden>
-            <div class="row">
-              <h2>MCP 接入</h2>
-              <button id="toggle-access" class="quiet" type="button" disabled>暂停接入</button>
+            <div id="access-notice" class="notice" hidden>
+              <span id="access-state" role="status"></span>
+              <button id="reload-access" class="quiet" type="button" hidden data-en="Reload settings">重新加载</button>
             </div>
-            <div class="row endpoint">
-              <code id="endpoint"></code>
-              <button class="quiet" id="copy-url" type="button">复制地址</button>
-            </div>
-            <p id="access-state" class="note">正在读取接入设置…</p>
-            <fieldset id="access-controls" disabled>
-              <div class="row client-row">
-                <label for="client-list">客户端</label>
-                <select id="client-list" aria-label="选择客户端"></select>
-                <button class="quiet" id="new-client" type="button">新增客户端</button>
-              </div>
-              <div id="selected-client">
-                <div class="row">
-                  <p id="client-summary"></p>
-                  <div class="actions">
-                    <button class="link" id="edit-client" type="button">编辑权限</button>
-                    <button class="link danger" id="remove-client" type="button">移除客户端</button>
-                  </div>
-                </div>
-                <div class="actions tokens">
-                  <button type="button" id="copy-token">复制令牌</button>
-                  <button type="button" class="quiet" id="copy-bearer">复制 Bearer 值</button>
-                  <button type="button" class="link danger" id="rotate-token">重置令牌</button>
-                </div>
-                <p class="note">持有令牌的应用可访问获准的邮件和附件。请只粘贴到可信客户端的凭据栏，留意剪贴板历史与同步。</p>
-                <details id="connection-setup">
-                  <summary>添加到 MCP 客户端</summary>
-                  <p class="note">在客户端添加 Streamable HTTP 服务，粘贴上方地址。令牌栏使用原始令牌，Authorization 请求头使用 Bearer 值。</p>
-                  <label for="setup-format">接入命令或配置模板</label>
-                  <select id="setup-format">
-                    <option value="generic">通用 JSON（mcpServers）</option>
-                    <option value="codex">Codex CLI</option>
-                    <option value="opencode">OpenCode CLI</option>
-                    <option value="dsh">DeepSeek Harness</option>
-                    <option value="vscode">VS Code（Copilot Global）</option>
-                    <option value="cursor">Cursor</option>
-                  </select>
-                  <p class="note" id="setup-hint"></p>
-                  <pre id="setup-preview" tabindex="0"></pre>
-                  <button type="button" class="quiet" id="copy-setup">复制接入配置</button>
-                </details>
-              </div>
-              <div id="client-editor" hidden>
-                <label for="client-id">客户端名称</label>
-                <input type="text" id="client-id" autocomplete="off" maxlength="64" placeholder="例如 work，限英文、数字、下划线和短横线" />
-                <label class="consent"><input type="checkbox" id="scope-all" />全部账户（含未来新增的账户）</label>
-                <div id="account-list"></div>
-                <label class="consent"><input type="checkbox" id="client-writes" />允许修改</label>
-                <p class="note">未选择账户时，客户端无法读取邮件。只读允许下载附件。允许修改后，客户端可请求已授权的操作，包括发送邮件。关闭确认的删除操作将直接执行。</p>
-                <div class="actions">
-                  <button type="button" id="save-client">保存</button>
-                  <button type="button" class="quiet" id="cancel-client">取消</button>
-                </div>
-              </div>
-            </fieldset>
             <p id="access-message" role="status" aria-live="polite"></p>
-            <button type="button" class="quiet" id="reload-access" hidden>重新加载接入设置</button>
+            <fieldset id="access-controls" disabled hidden>
+              <div id="selected-client">
+                <section class="card credentials">
+                  <div class="row card-title">
+                    <h2><span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-key"/></svg></span><span data-en="Connection details">连接信息</span></h2>
+                    <button id="toggle-access" class="quiet compact" type="button" disabled data-en="Pause access">暂停接入</button>
+                  </div>
+                  <div class="field">
+                    <label for="client-list" data-en="Client">客户端</label>
+                    <div class="client-row">
+                      <select id="client-list" aria-label="选择客户端" data-en-aria-label="Select a client"></select>
+                      <button class="quiet" id="new-client" type="button">
+                        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>
+                        <span data-en="Add client">新增客户端</span>
+                      </button>
+                    </div>
+                    <div class="row client-meta">
+                      <span id="client-summary"></span>
+                      <button class="link" id="edit-client" type="button" data-en="Manage client">管理客户端</button>
+                    </div>
+                  </div>
+                  <div class="field">
+                    <div class="field-title">
+                      <b data-en="Server URL">服务地址</b>
+                      <span class="format">Streamable HTTP</span>
+                    </div>
+                    <div class="copy-row">
+                      <code id="endpoint" dir="ltr"></code>
+                      <button class="quiet" id="copy-url" type="button"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg> <span data-en="Copy URL">复制地址</span></button>
+                    </div>
+                  </div>
+                  <div class="field">
+                    <div class="field-title">
+                      <b data-en="Access token">访问令牌</b>
+                    </div>
+                    <div class="copy-row">
+                      <div class="masked" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg> <span>•••• •••• •••• ••••</span></div>
+                      <button class="quiet" type="button" id="copy-token"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg> <span data-en="Copy token">复制令牌</span></button>
+                    </div>
+                    <div class="bearer">
+                      <span data-en="Using an Authorization header?">使用 Authorization 请求头？</span>
+                      <button type="button" class="link" id="copy-bearer" data-en="Copy Bearer value">复制 Bearer 值</button>
+                    </div>
+                  </div>
+                  <p class="safety"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg> <span data-en="Only share tokens with trusted clients. Clipboard history and sync may keep a copy.">令牌只交给可信客户端。请留意剪贴板的历史记录和同步。</span></p>
+                </section>
+                <section class="card" id="connection-setup">
+                  <div class="card-title">
+                    <h2><span class="tile code-tile"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-9l-5 4v-4H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM7 9h10M7 13h6"/></svg></span><span data-en="AI quick setup">AI 快速配置</span></h2>
+                  </div>
+                  <fieldset class="field scope-picker">
+                    <legend data-en="Configuration scope">配置范围</legend>
+                    <div>
+                      <label><input type="radio" id="scope-project" name="setup-scope" value="project" autocomplete="off" checked/><span data-en="Current project">当前项目</span></label>
+                      <label><input type="radio" id="scope-global" name="setup-scope" value="global" autocomplete="off"/><span data-en="Global">全局</span></label>
+                    </div>
+                  </fieldset>
+                  <p id="setup-prompt" dir="ltr" tabindex="0"></p>
+                  <button class="primary" type="button" id="copy-prompt"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg> <span data-en="Copy prompt">复制提示词</span></button>
+                  <p class="hint prompt-hint"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span data-en="Paste into an AI tool that can run local commands. The token stays on this computer.">把提示词发给能执行本机命令的 AI 即可，无需复制令牌。</span></p>
+                  <details id="manual-setup">
+                    <summary data-en="Manual setup">手动配置</summary>
+                    <div class="field">
+                      <label for="setup-format" data-en="Configuration template">配置模板</label>
+                      <select id="setup-format">
+                        <option value="generic" data-en="Generic JSON (mcpServers)">通用 JSON（mcpServers）</option>
+                        <option value="codex">Codex CLI</option>
+                        <option value="opencode">OpenCode CLI</option>
+                        <option value="dsh">DeepSeek Harness</option>
+                        <option value="vscode">VS Code (Copilot Global)</option>
+                        <option value="cursor">Cursor</option>
+                      </select>
+                    </div>
+                    <div class="snippet">
+                      <div class="row snippet-title">
+                        <span id="snippet-type">JSON</span>
+                        <button type="button" id="copy-setup"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg> <span id="copy-setup-label" data-en="Copy configuration">复制配置</span></button>
+                      </div>
+                      <pre id="setup-preview" tabindex="0" dir="ltr"></pre>
+                    </div>
+                    <p class="hint"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg> <span id="setup-hint"></span></p>
+                  </details>
+                </section>
+              </div>
+              <section class="card narrow" id="client-editor" hidden>
+                <h2 id="editor-heading"></h2>
+                <div class="field">
+                  <label for="client-id" data-en="Client name">客户端名称</label>
+                  <input type="text" id="client-id" autocomplete="off" maxlength="64" placeholder="例如 work，仅限英文字母、数字、- 和 _" data-en-placeholder="e.g. work (A–Z, a–z, 0–9, - or _)" />
+                </div>
+                <div class="field">
+                  <b data-en="Accounts this client can access">可访问的账户</b>
+                  <p class="note" data-en="Select at least one account to let this client read mail and download attachments.">未选账户时，客户端无法读取邮件或下载附件。</p>
+                  <label class="consent"><input type="checkbox" id="scope-all" /><span data-en="All accounts, including future accounts">全部账户（含未来新增的账户）</span></label>
+                  <div id="account-list"></div>
+                </div>
+                <div class="field">
+                  <label class="consent"><input type="checkbox" id="client-writes" /><b data-en="Allow changes">允许修改</b></label>
+                  <p class="note" data-en="Mail permissions still apply. If you turn off deletion confirmations, this client can delete mail without asking.">仍需在「邮件权限」中授权具体操作。关闭删除确认后，客户端可直接执行对应删除操作。</p>
+                </div>
+                <div class="editor-actions">
+                  <button type="button" class="primary" id="save-client" data-en="Save">保存</button>
+                  <button type="button" class="quiet" id="cancel-client" data-en="Cancel">取消</button>
+                </div>
+                <details id="client-danger">
+                  <summary id="danger-title" data-en="Reset token or revoke access">重置令牌或撤销访问</summary>
+                  <div class="editor-actions">
+                    <button type="button" class="quiet danger" id="rotate-token" data-en="Reset token">重置令牌</button>
+                    <button type="button" class="quiet danger" id="remove-client" data-en="Remove client">移除客户端</button>
+                  </div>
+                </details>
+              </section>
+            </fieldset>
           </div>
-          <div class="permission">
-            <h2>可选权限</h2>
-            <p class="note">只为需要的操作开启权限。删除操作默认需要确认，可在下方单独设置。</p>
-            <div class="row grant">
-              <div><b>移动、归档、移入垃圾箱</b><p id="move-status">正在检查权限…</p></div>
-              <button id="toggle-move" type="button" disabled>开启移动</button>
-            </div>
-            <div class="row grant">
-              <div><b>更改已读状态和标签</b><p id="update-status">正在检查权限…</p></div>
-              <button id="toggle-update" type="button" disabled>开启标记</button>
-            </div>
-            <div class="row grant">
-              <div><b>新建与回复草稿</b><p id="draft-status">正在检查权限…</p></div>
-              <button id="toggle-draft" type="button" disabled>开启起草</button>
-            </div>
-            <div class="row grant">
-              <div><b>发送邮件</b><p id="send-status">正在检查权限…</p></div>
-              <button id="toggle-send" type="button" disabled>开启发送</button>
-            </div>
-            <p class="note">起草与发送分别授权。每次发送前请在确认页面核对邮件和收件人。关闭起草会同时关闭发送。</p>
-            <div class="row grant irreversible">
-              <div><b>永久删除、清空垃圾箱</b><p id="delete-status">正在检查权限…</p></div>
-              <button id="toggle-delete" type="button" disabled>开启永久删除</button>
-            </div>
-            <p class="note">永久删除无法撤销。仅需将邮件移入垃圾箱时，开启移动权限即可。</p>
-            <button id="review" type="button">查看待确认操作</button>
-          </div>
-          <div id="confirmations"></div>
-          <div class="row">
-            <button id="reconnect" type="button">重新连接</button>
-            <button id="disconnect" type="button">解除配对</button>
-          </div>
-          <p class="note">解除配对会断开连接、删除已保存的配对密钥并撤销可选权限。已下载的附件仍保留在本机。</p>
         </div>
-        <form id="settings" autocomplete="off" hidden>
-          <button type="button" id="import-pairing" class="quiet">导入配对信息</button>
-          <input type="file" id="pairing-file" accept=".json" hidden />
-          <p class="note">选择本机 Thunder MCP 的 config.json。只填入端口与配对密钥，也可以在下方手动输入。Windows 默认目录为 %LOCALAPPDATA%\ThunderMCP。</p>
-          <label for="port">本机服务端口</label>
-          <div class="address">
-            <span>127.0.0.1</span>
-            <input id="port" type="number" min="1024" max="65535" required />
-          </div>
-          <label for="key">扩展配对密钥</label>
-          <input id="key" type="password" autocomplete="off" required pattern="[a-f0-9]{64}"
-            placeholder="粘贴 64 位配对密钥" title="请输入 64 位小写十六进制配对密钥" aria-describedby="key-hint" />
-          <p id="key-hint" class="note">请粘贴本机 config.json 中的 pairingKey 值。token 仅供 MCP 客户端使用。</p>
-          <p class="notice">附件将保存到本机。MCP 客户端可能将邮件及下载的附件交给其 AI 服务处理，请确认这些数据适合共享。</p>
-          <label class="consent">
-            <input id="consent" type="checkbox" required />
-            <span>我同意保存配对密钥，并允许已授权的本机 MCP 客户端查看连接状态和版本、列出账户与文件夹、搜索邮件、读取正文与附件信息、下载附件。</span>
-          </label>
-          <button id="pair" type="submit" disabled>保存并连接</button>
-        </form>
-        <p id="error" role="alert" hidden></p>
-      </section>
-      <footer>初次配对仅允许读取和下载。关闭删除确认会让有修改权限的客户端直接执行对应操作。</footer>
+        <div id="view-permissions" role="tabpanel" aria-labelledby="tab-permissions" hidden>
+          <section class="card narrow">
+            <h2 data-en="Mail permissions">邮件权限</h2>
+            <p class="note intro" data-en="These permissions apply to all clients allowed to make changes. Reading and downloading attachments are already available for authorized accounts.">以下权限对所有允许修改的客户端生效。已授权的账户默认可读取邮件和下载附件。</p>
+            <div class="grant permission-row">
+              <div>
+                <b id="move-label" data-en="Move messages">移动邮件</b>
+                <p id="move-help" class="note" data-en="Move messages between folders, archive them or move them to Trash.">可移动、归档或移入垃圾箱。</p>
+              </div>
+              <div class="switch-group">
+                <span id="move-status" data-en="Checking…">检查中…</span>
+                <button id="toggle-move" type="button" class="switch" role="switch" aria-checked="false"
+                  aria-labelledby="move-label" aria-describedby="move-help move-status" disabled></button>
+              </div>
+            </div>
+            <div class="grant permission-row">
+              <div>
+                <b id="update-label" data-en="Read status and tags">已读状态和标签</b>
+                <p id="update-help" class="note" data-en="Mark mail as read or unread and change tags.">可标为已读、未读，或更改标签。</p>
+              </div>
+              <div class="switch-group">
+                <span id="update-status" data-en="Checking…">检查中…</span>
+                <button id="toggle-update" type="button" class="switch" role="switch" aria-checked="false"
+                  aria-labelledby="update-label" aria-describedby="update-help update-status" disabled></button>
+              </div>
+            </div>
+            <div class="grant permission-row">
+              <div>
+                <b id="draft-label" data-en="Draft messages">起草邮件</b>
+                <p id="draft-help" class="note" data-en="Create drafts and replies. Turning this off also disables sending.">可新建草稿或起草回复。关闭后也会关闭发送。</p>
+              </div>
+              <div class="switch-group">
+                <span id="draft-status" data-en="Checking…">检查中…</span>
+                <button id="toggle-draft" type="button" class="switch" role="switch" aria-checked="false"
+                  aria-labelledby="draft-label" aria-describedby="draft-help draft-status" disabled></button>
+              </div>
+            </div>
+            <div class="grant permission-row">
+              <div>
+                <b id="send-label" data-en="Send messages">发送邮件</b>
+                <p id="send-help" class="note" data-en="Review recipients and content before every send.">每次发送前都要核对收件人和正文。</p>
+              </div>
+              <div class="switch-group">
+                <span id="send-status" data-en="Checking…">检查中…</span>
+                <button id="toggle-send" type="button" class="switch" role="switch" aria-checked="false"
+                  aria-labelledby="send-label" aria-describedby="send-help send-status" disabled></button>
+              </div>
+            </div>
+            <div class="grant permission-row irreversible">
+              <div>
+                <b id="delete-label" data-en="Permanent deletion">永久删除</b>
+                <p id="delete-help" class="note" data-en="Skip or empty Trash. These actions cannot be undone.">可跳过垃圾箱删除邮件或清空垃圾箱，无法撤销。</p>
+              </div>
+              <div class="switch-group">
+                <span id="delete-status" data-en="Checking…">检查中…</span>
+                <button id="toggle-delete" type="button" class="switch" role="switch" aria-checked="false"
+                  aria-labelledby="delete-label" aria-describedby="delete-help delete-status" disabled></button>
+              </div>
+            </div>
+            <button type="button" class="link shortcut" id="go-confirmation" data-en="Manage deletion confirmations →">设置删除确认 →</button>
+          </section>
+        </div>
+        <div id="view-confirmation" role="tabpanel" aria-labelledby="tab-confirmation" hidden>
+          <section id="confirmations" class="card narrow"></section>
+        </div>
+        <div id="view-connection" role="tabpanel" aria-labelledby="tab-connection" hidden>
+          <section class="card narrow service-card">
+            <h2><span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-server"/></svg></span><span data-en="Local service">本机服务</span></h2>
+            <p id="service-detail"></p>
+            <div class="row service-row">
+              <code id="paired-address"></code>
+              <button id="reconnect" class="quiet" type="button" data-en="Reconnect">重新连接</button>
+            </div>
+            <div class="unpair-row">
+              <div>
+                <b data-en="Unpair this profile">解除当前配对</b>
+                <p class="note" data-en="This disconnects the service, removes the saved key and revokes optional permissions. Downloaded files stay on this computer.">断开服务，清除配对密钥并撤销可选权限。已下载的附件会保留。</p>
+              </div>
+              <button id="disconnect" type="button" class="quiet danger" data-en="Unpair">解除配对</button>
+            </div>
+          </section>
+        </div>
+      </div>
+      <div id="settings" class="card" hidden>
+        <div class="illustration" aria-hidden="true">
+          <svg viewBox="0 0 40 40" width="48" height="48">
+            <rect width="40" height="40" rx="11" fill="url(#bolt)" />
+            <path fill="white" d="M24 5 9 22h9l-2 13 15-18h-9z" />
+          </svg>
+          <span></span><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span></span><div><svg class="icon" aria-hidden="true"><use href="#i-server"/></svg></div>
+        </div>
+        <h2 data-en="Pair with the local service">配对本机服务</h2>
+        <p id="detail" data-en="Checking for Thunder MCP on this computer…">正在查找本机的 Thunder MCP 服务…</p>
+        <code id="service-address" hidden></code>
+        <div id="sharing">
+          <p><svg class="icon" aria-hidden="true"><use href="#i-key"/></svg> <span data-en="The pairing key stays on this computer. Authorized clients can check connection details, list accounts and folders, read and search mail, and download attachments.">配对密钥保存在本机。获准的客户端可查看连接信息、账户和文件夹，搜索和阅读邮件、下载附件。</span></p>
+          <p><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg> <span data-en="Changing, drafting and sending mail each require additional permission.">修改、起草和发送邮件需另行授权。</span></p>
+          <p><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg> <span data-en="Clients may send messages and attachments to their AI providers. Only connect clients you trust.">客户端可能会把邮件和附件发给其 AI 服务。请只接入可信客户端。</span></p>
+        </div>
+        <button id="pair" class="primary" type="button" aria-describedby="service-address sharing" disabled data-en="Allow pairing">允许配对</button>
+      </div>
+      <p id="error" role="alert" hidden></p>
     </main>
   </body>
 </html>

@@ -13,6 +13,8 @@ export interface ReviewItem {
   /** Full message count when the trash preview shows only the first 20. */
   total?: number;
   details?: string;
+  /** Localized at the source so a language switch never rewrites user-provided text. */
+  detailsEn?: string;
   compose?: {
     from: string;
     to: string[];

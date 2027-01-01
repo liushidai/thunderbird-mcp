@@ -23,6 +23,7 @@ declare global {
       getManifest(): { version: string; optional_permissions?: string[] };
       getBrowserInfo(): Promise<{ version: string }>;
       getURL(path: string): string;
+      sendNativeMessage(host: string, message: object): Promise<unknown>;
       openOptionsPage(): Promise<void>;
       onInstalled: {
         addListener(listener: (details: { reason: string }) => void): void;

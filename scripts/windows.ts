@@ -1,7 +1,12 @@
 import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, rmdirSync, unlinkSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { version } from "../package.json";
 import { configDir, setup } from "../packages/server/src/config";
+import { NATIVE_HOST } from "@thunder-mcp/protocol";
+import manifest from "../packages/extension/manifest.json";
+import { runNativeHost } from "./native-host";
+import { runClientCommand } from "./client-setup";
+import { defaultNativeManifestPath, registerNativeHost, unregisterNativeHost } from "./native-registration";
 
 async function digest(path: string) {
   const hasher = new Bun.CryptoHasher("sha256");
@@ -12,19 +17,28 @@ async function digest(path: string) {
 // This entry point is compiled into the distributed Windows executable.
 async function run() {
   const command = process.argv[2] ?? "serve";
+  if (isAbsolute(command) && command.endsWith(".json")) return runNativeHost();
   if (command === "--version") return console.log(version);
+  if (command === "mcp-config" || command === "stdio") return runClientCommand();
   if (command === "serve") {
     await import("../packages/server/src/main");
     return;
   }
   if (command !== "install" && command !== "uninstall") {
-    throw new Error("用法  thunder-mcp.exe [install | serve | uninstall | --version]");
+    throw new Error("用法  thunder-mcp.exe [install | serve | uninstall | --version | mcp-config <client> | stdio <ref>]");
   }
   const source = dirname(process.execPath);
   const folder = resolve(configDir(), "app-" + version);
   if (folder.toLowerCase() === source.toLowerCase()) throw new Error("请从解压后的原始发布包执行安装或卸载。");
   const xpi = "thunder-mcp-" + version + ".xpi";
   const names = ["thunder-mcp.exe", xpi];
+  // Installer verification must never change the user's real host registration.
+  const testName = process.env.THUNDER_MCP_TEST_HOST;
+  if (testName !== undefined && (!process.env.THUNDER_MCP_HOME ||
+      !/^net\.thundermcp\.pairing\.test_[a-f0-9]{32}$/.test(testName))) throw new Error("无效的隔离测试目录或名称。");
+  const name = testName ?? NATIVE_HOST;
+  const host = { name, executable: join(folder, names[0]!), extensionId: manifest.browser_specific_settings.gecko.id,
+    manifestPath: defaultNativeManifestPath(name, folder) };
   if (existsSync(folder) && (lstatSync(folder).isSymbolicLink() || !lstatSync(folder).isDirectory())) {
     throw new Error("目标目录无效。");
   }
@@ -38,6 +52,7 @@ async function run() {
     }
   }
   if (command === "uninstall") {
+    unregisterNativeHost(host);
     for (const name of names) {
       const path = join(folder, name);
       if (existsSync(path)) unlinkSync(path);
@@ -46,16 +61,17 @@ async function run() {
     console.log("已移除本版本程序。保留配置及下载文件。请另外在 Thunderbird 中移除扩展。");
     return;
   }
-  const { path } = setup();
+  setup();
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   for (const name of names) {
     const target = join(folder, name);
     if (!existsSync(target)) copyFileSync(join(source, name), target, constants.COPYFILE_EXCL);
   }
+  registerNativeHost(host);
   console.log("已安装 Thunder MCP " + version);
   console.log("1. 启动本地服务并保持窗口打开\n" + join(folder, names[0]!));
   console.log("2. 在 Thunderbird 中从文件安装扩展\n" + join(folder, xpi));
-  console.log("3. 在扩展设置页选择“导入配对信息”，选择下方文件。连接后在“MCP 接入”中管理客户端和令牌。\n" + path);
+  console.log("3. 扩展自动发现本机服务后，点击「允许配对」。连接后在「MCP 接入」中管理客户端和令牌。");
 }
 
 try { await run(); } catch (err) {

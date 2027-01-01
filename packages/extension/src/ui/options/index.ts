@@ -1,61 +1,145 @@
 import type { BridgeState } from "../../bridge/client";
 import {
-  CONSENT_VERSION, DRAFT_PERMISSIONS, type OptionalPermission, type SettingsAction, type SettingsStatus,
+  DRAFT_PERMISSIONS, type OptionalPermission, type SettingsAction, type SettingsStatus,
 } from "../../settings";
 import { notifyReview } from "../../review";
 import { createAccessControls } from "./access";
 import { createConfirmationControls } from "./confirmation";
-import { readPairingFile } from "./templates";
+import { initLanguage, onLanguageChange, t } from "../language";
 
-const descriptions: Record<BridgeState, [string, string]> = {
-  disconnected: ["未配对", "启动本机 Thunder MCP 服务，输入安装时生成的扩展配对密钥。"],
-  connecting: ["连接中", "正在验证本机服务与扩展的身份。"],
-  connected: ["已连接", "已连接到本机服务。可以管理客户端、令牌和邮件权限。"],
-  retrying: ["等待服务", "正在自动重试。请检查本机服务是否已启动，端口是否一致。"],
-  auth_failed: ["验证失败", "请核对配对密钥及已绑定的 Thunderbird 配置文件。要重新输入，请先解除配对。"],
-  version_mismatch: ["版本不兼容", "请将扩展和本机服务更新到兼容的版本。"],
-  in_use: ["连接已占用", "已有扩展连接到此服务，正在自动重试。"],
-  protocol_error: ["连接异常", "请检查本机端口是否允许连接，并确认此端口运行的是 Thunder MCP。"],
+initLanguage();
+
+type Description = [title: string, detail: string, titleEn: string, detailEn: string];
+const descriptions: Record<BridgeState, Description> = {
+  disconnected: ["未连接", "正在等待本机 Thunder MCP 服务。",
+    "Disconnected", "Waiting for the local Thunder MCP service."],
+  connecting: ["连接中", "正在验证本机服务与扩展的身份。",
+    "Connecting", "Verifying the local service and the extension."],
+  connected: ["已连接", "Thunderbird 已连接到这台电脑上的 Thunder MCP。",
+    "Connected", "Thunderbird is connected to Thunder MCP on this computer."],
+  retrying: ["等待服务", "请启动本机服务。扩展会自动重连。",
+    "Waiting for service", "Start the local service. The extension will reconnect automatically."],
+  auth_failed: ["验证失败", "请核对已绑定的 Thunderbird 配置文件。如需重新配对，请先解除配对。",
+    "Verification failed", "Check the paired Thunderbird profile. To pair again, unpair first."],
+  version_mismatch: ["版本不兼容", "请将扩展和本机服务更新到兼容的版本。",
+    "Incompatible versions", "Update the extension and local service to compatible versions."],
+  in_use: ["连接已占用", "已有扩展连接到此服务，正在自动重试。",
+    "Connection in use", "An extension is already connected to this service. Retrying automatically."],
+  protocol_error: ["连接异常", "请检查本机端口是否允许连接，并确认此端口运行的是 Thunder MCP。",
+    "Connection error", "Check that the local port accepts connections and is running Thunder MCP."],
 };
 
-const form = document.querySelector<HTMLFormElement>("#settings")!;
+type Discovery = NonNullable<SettingsStatus["discovery"]>;
+const discoveryMessages: Record<Discovery, Description> = {
+  searching: ["正在查找", "正在查找本机 Thunder MCP 服务。",
+    "Searching", "Looking for the local Thunder MCP service."],
+  ready: ["等待配对", "已验证本机服务，配对后即可接入客户端。",
+    "Ready to pair", "Local service verified. Pair to connect your MCP clients."],
+  missing: ["未找到服务", "请安装或更新 Thunder MCP 配对助手。Windows 用户请运行安装包中的 Install.cmd。",
+    "Service not found", "Install or update the Thunder MCP pairing helper. On Windows, run Install.cmd from the package."],
+  offline: ["服务未启动", "请启动本机 Thunder MCP 服务，扩展将自动重试。",
+    "Service offline", "Start the local Thunder MCP service. The extension will retry automatically."],
+  mismatch: descriptions.version_mismatch,
+  untrusted: ["验证失败", "无法验证本机服务，请检查安装来源。",
+    "Verification failed", "Could not verify the local service. Check where you installed it from."],
+  in_use: ["已被占用", "服务已绑定其他 Thunderbird 配置文件，请切回原配置文件。",
+    "Already paired", "This service is paired with another Thunderbird profile. Switch back to that profile."],
+};
+
+const settings = document.getElementById("settings")!;
+const serviceAddress = document.getElementById("service-address")!;
 const actions = document.getElementById("actions")!;
 const status = document.getElementById("status")!;
 const detail = document.getElementById("detail")!;
 const access = createAccessControls();
 const confirmationControls = createConfirmationControls(send);
-const port = document.querySelector<HTMLInputElement>("#port")!;
-const key = document.querySelector<HTMLInputElement>("#key")!;
-const consent = document.querySelector<HTMLInputElement>("#consent")!;
 const pair = document.querySelector<HTMLButtonElement>("#pair")!;
 const reconnect = document.querySelector<HTMLButtonElement>("#reconnect")!;
 const disconnect = document.querySelector<HTMLButtonElement>("#disconnect")!;
 const error = document.getElementById("error")!;
 const review = document.querySelector<HTMLButtonElement>("#review")!;
+const offline = document.getElementById("offline")!;
+const panels = ["access", "permissions", "confirmation", "connection"] as const;
+type Panel = typeof panels[number];
+let currentPanel: Panel = "access";
+
+function selectPanel(name: Panel, focus = false) {
+  currentPanel = name;
+  for (const panel of panels) {
+    const active = panel === name;
+    const tab = document.getElementById("tab-" + panel)!;
+    tab.ariaSelected = String(active);
+    tab.tabIndex = active ? 0 : -1;
+    document.getElementById("view-" + panel)!.hidden = !active;
+    if (active && focus) tab.focus();
+  }
+  offline.hidden = name !== "access" || status.dataset.state === "connected";
+}
+
+panels.forEach((name, index) => {
+  const tab = document.getElementById("tab-" + name)!;
+  tab.addEventListener("click", () => selectPanel(name));
+  tab.addEventListener("keydown", event => {
+    const next = event.key === "Home" ? 0 : event.key === "End" ? panels.length - 1
+      : event.key === "ArrowRight" ? index + 1 : event.key === "ArrowLeft" ? index - 1 : undefined;
+    if (next === undefined) return;
+    event.preventDefault();
+    selectPanel(panels[(next + panels.length) % panels.length]!, true);
+  });
+});
+document.getElementById("go-connection")!.addEventListener("click", () => selectPanel("connection", true));
+document.getElementById("go-confirmation")!.addEventListener("click", () => selectPanel("confirmation", true));
 
 document.getElementById("version")!.textContent = `v${messenger.runtime.getManifest().version}`;
 
+let connection: Description | undefined;
+let needsConsent = false;
+let pairing = false;
+let errorText: [string, string] | undefined;
+
+function showError(zh: string, en: string) {
+  errorText = [zh, en];
+  error.textContent = t(zh, en);
+  error.hidden = false;
+}
+
+function renderConnectionText() {
+  if (!connection) return;
+  const [title, message, titleEn, messageEn] = connection;
+  const label = t(title, titleEn);
+  if (status.textContent !== label) status.textContent = label;
+  const prefix = needsConsent ? t("旧配对已失效，请重新授权。", "Your previous pairing has expired. Please pair again. ") : "";
+  detail.textContent = prefix + t(message, messageEn);
+  document.getElementById("offline-detail")!.textContent = detail.textContent;
+  document.getElementById("service-detail")!.textContent = detail.textContent;
+}
+
 function render(result: SettingsStatus): void {
-  if (status.dataset.state !== result.state) {
-    status.dataset.state = result.state;
-    [status.textContent, detail.textContent] = descriptions[result.state];
-    if (result.needsNewConsent) {
-      detail.textContent = "新版本支持下载附件。旧配对已失效，请确认下方数据共享范围后重新配对。";
-    }
-  }
+  const validPort = Number.isInteger(result.port) && result.port >= 1024 && result.port <= 65535;
+  const discovery = result.discovery === "ready" && !validPort ? "untrusted" : result.discovery ?? "searching";
+  const ready = !result.paired && discovery === "ready";
+  connection = result.paired ? descriptions[result.state] : discoveryMessages[discovery];
+  needsConsent = !result.paired && result.needsNewConsent;
+  status.dataset.state = result.state;
+  if (result.paired) delete status.dataset.discovery;
+  else status.dataset.discovery = discovery;
+  renderConnectionText();
+  serviceAddress.hidden = !ready;
+  serviceAddress.textContent = ready ? "127.0.0.1:" + result.port : "";
+  pair.disabled = !ready || document.hidden;
   if (result.paired) {
-    form.reset();
+    document.getElementById("paired-address")!.textContent = "127.0.0.1:" + result.port;
     void refreshGrants();
-  } else if (form.hidden) {
-    port.value = String(result.port);
-  }
+  } else if (currentPanel !== "access") selectPanel("access");
+  review.hidden = !result.paired;
+  offline.hidden = currentPanel !== "access" || result.state === "connected";
   actions.hidden = !result.paired;
-  form.hidden = result.paired;
+  settings.hidden = result.paired;
   access.render(result);
   confirmationControls.render(result);
 }
 
-function permissionControl(id: string, label: string, permissions: OptionalPermission[]) {
+function permissionControl(id: string, permissions: OptionalPermission[]) {
   const button = document.querySelector<HTMLButtonElement>("#toggle-" + id)!;
   const description = document.getElementById(id + "-status")!;
   button.addEventListener("click", async (event) => {
@@ -73,26 +157,38 @@ function permissionControl(id: string, label: string, permissions: OptionalPermi
         await messenger.permissions.request({ permissions });
       }
     } catch {
-      error.textContent = "无法更改权限，请在扩展管理器中核对。";
-      error.hidden = false;
+      showError("无法更改权限，请在扩展管理器中核对。", "Could not change permissions. Check the Add-ons Manager.");
     } finally {
       changingGrant = false;
       await refreshGrants();
     }
   });
-  return { id, label, permissions, button, description };
+  return { id, permissions, button, description };
 }
 
 let changingGrant = false;
 let granted = new Set<string>();
 let grantRevision = 0;
+let grantState: "loading" | "ready" | "error" = "loading";
 const permissionControls = [
-  permissionControl("move", "移动", ["messagesMove"]),
-  permissionControl("update", "标记", ["messagesUpdate"]),
-  permissionControl("draft", "起草", [...DRAFT_PERMISSIONS]),
-  permissionControl("send", "发送", ["compose.send"]),
-  permissionControl("delete", "永久删除", ["messagesDelete"]),
+  permissionControl("move", ["messagesMove"]),
+  permissionControl("update", ["messagesUpdate"]),
+  permissionControl("draft", [...DRAFT_PERMISSIONS]),
+  permissionControl("send", ["compose.send"]),
+  permissionControl("delete", ["messagesDelete"]),
 ];
+
+function renderGrantText() {
+  if (grantState === "loading") return;
+  for (const { id, button, description } of permissionControls) {
+    const enabled = button.hasAttribute("data-enabled");
+    description.textContent = grantState === "error"
+      ? t("无法读取权限", "Permission unknown")
+      : id === "send" && !enabled && !DRAFT_PERMISSIONS.every(p => granted.has(p))
+        ? t("先开启起草", "Enable drafting first")
+        : enabled ? t("已开启", "Enabled") : t("未开启", "Disabled");
+  }
+}
 
 async function refreshGrants() {
   if (changingGrant) return;
@@ -101,99 +197,115 @@ async function refreshGrants() {
     const result = await messenger.permissions.getAll();
     if (revision !== grantRevision || changingGrant) return;
     granted = new Set(result.permissions);
+    grantState = "ready";
     confirmationControls.setGrants(granted);
     const drafts = DRAFT_PERMISSIONS.every(p => granted.has(p));
-    for (const { id, label, permissions, button, description } of permissionControls) {
+    for (const { id, permissions, button, description } of permissionControls) {
       const enabled = permissions.every(p => granted.has(p));
+      button.ariaChecked = String(enabled);
       button.toggleAttribute("data-enabled", enabled);
-      button.textContent = (enabled ? "关闭" : "开启") + label;
       button.disabled = id === "send" && !drafts && !enabled;
       description.toggleAttribute("data-enabled", enabled);
-      description.textContent = button.disabled ? "请先开启起草" : enabled ? "已开启" : "未开启";
     }
   } catch {
+    if (revision !== grantRevision || changingGrant) return;
+    grantState = "error";
     confirmationControls.setGrants(new Set());
-    for (const { button, description } of permissionControls) {
-      button.disabled = true;
-      description.textContent = "权限检查失败，请在扩展管理器中核对。";
-    }
+    for (const { button } of permissionControls) button.disabled = true;
   }
+  renderGrantText();
 }
 
+function renderPairButton() {
+  pair.textContent = pairing ? t("正在配对…", "Pairing…") : t("允许配对", "Allow pairing");
+}
+
+onLanguageChange(() => {
+  renderConnectionText();
+  renderGrantText();
+  renderPairButton();
+  if (errorText && !error.hidden) error.textContent = t(...errorText);
+});
+
 let busy = false;
+let polling = false;
+let statusFailed = false;
 let revision = 0;
 
 async function send(action: SettingsAction): Promise<void> {
-  if (busy) return;
+  if (busy || (action.type === "status" && polling)) return;
   const latest = ++revision;
-  if (action.type !== "status") {
+  if (action.type === "status") {
+    polling = true;
+  } else {
     busy = true;
     pair.disabled = disconnect.disabled = reconnect.disabled = true;
+    pairing = action.type === "pair";
+    renderPairButton();
     error.hidden = true;
   }
   try {
     const result = await messenger.runtime.sendMessage(action);
-    if (latest === revision) render(result);
+    if (latest === revision) {
+      render(result);
+      if (statusFailed) error.hidden = true;
+      statusFailed = false;
+    }
   } catch {
     if (latest === revision) {
-      error.textContent = "无法更新连接设置，请重新打开此页面或重新加载扩展。";
-      error.hidden = false;
+      pair.disabled = true;
+      statusFailed = action.type === "status";
+      if (statusFailed && actions.hidden) {
+        status.dataset.discovery = "searching";
+        needsConsent = false;
+        connection = ["正在重试", "暂时无法获取本机服务状态。", "Retrying", "The local service status is temporarily unavailable."];
+        renderConnectionText();
+        settings.hidden = false;
+        serviceAddress.hidden = true;
+        serviceAddress.textContent = "";
+      }
+      if (statusFailed) showError("正在自动重试。如果问题持续，请重新加载扩展。",
+        "Retrying automatically. If the problem continues, reload the extension.");
+      else if (action.type === "pair") showError("配对未完成。请确认本机服务正在运行，再次点击允许配对。",
+        "Pairing failed. Check that the local service is running, then click Allow pairing again.");
+      else showError("无法更新连接设置，请重新打开此页面或重新加载扩展。",
+        "Could not update connection settings. Reopen this page or reload the extension.");
     }
   } finally {
+    if (action.type === "status") polling = false;
     if (latest === revision) {
       busy = false;
-      pair.disabled = disconnect.disabled = reconnect.disabled = false;
+      disconnect.disabled = reconnect.disabled = false;
+      if (pairing) {
+        pairing = false;
+        renderPairButton();
+      }
     }
   }
 }
 
-const importFile = document.querySelector<HTMLInputElement>("#pairing-file")!;
-document.getElementById("import-pairing")!.addEventListener("click", event => {
-  if (event.isTrusted && !busy && !form.hidden) importFile.click();
-});
-importFile.addEventListener("change", async event => {
-  const file = importFile.files?.[0];
-  importFile.value = "";
-  if (!event.isTrusted || !file || form.hidden || busy) return;
-  key.value = "";
-  consent.checked = false;
-  try {
-    if (file.size > 4 * 1024 * 1024) throw new Error();
-    const info = readPairingFile(await file.text());
-    if (form.hidden || busy) return;
-    port.value = String(info.port);
-    key.value = info.pairingKey;
-    error.hidden = true;
-  } catch {
-    error.textContent = "请在本机选择 Thunder MCP 生成的有效 config.json。";
-    error.hidden = false;
-  }
-});
-
-form.addEventListener("submit", (event) => {
-  event.preventDefault();
-  if (!consent.checked || !form.reportValidity()) return;
-  void send({
-    type: "pair",
-    pairing: {
-      port: port.valueAsNumber,
-      pairingKey: key.value,
-      consent: true,
-      consentVersion: CONSENT_VERSION,
-    },
-  });
+pair.addEventListener("click", event => {
+  if (!event.isTrusted || !navigator.userActivation.isActive || document.hidden || window.top !== window) return;
+  if (busy || settings.hidden || pair.disabled || status.dataset.discovery !== "ready") return;
+  void send({ type: "pair" });
 });
 reconnect.addEventListener("click", () => void send({ type: "reconnect" }));
-disconnect.addEventListener("click", () => void send({ type: "disconnect" }));
+disconnect.addEventListener("click", event => {
+  if (!event.isTrusted || busy || actions.hidden || disconnect.disabled) return;
+  if (window.confirm(t("解除配对并撤销所有可选权限？已下载的附件会保留。",
+    "Unpair and revoke all optional permissions? Downloaded files will stay on this computer."))) {
+    void send({ type: "disconnect" });
+  }
+});
 review.addEventListener("click", () => {
   void notifyReview().catch(() => {
-    error.textContent = "无法打开确认页面，请重新加载扩展。";
-    error.hidden = false;
+    showError("无法打开确认页面，请重新加载扩展。", "Could not open the review page. Reload the extension.");
   });
 });
 
 function refresh() {
-  if (!document.hidden) void send({ type: "status" });
+  if (document.hidden) pair.disabled = true;
+  else void send({ type: "status" });
 }
 document.addEventListener("visibilitychange", refresh);
 setInterval(refresh, 2000);

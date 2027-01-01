@@ -2,6 +2,16 @@
 
 [简体中文](CHANGELOG.md) | **English**
 
+## 1.2.0 (Unreleased)
+
+- Settings now have four tabs for MCP access, mail permissions, deletion confirmations, and the local service. Open **Pending requests** from the header.
+- AI quick setup lets a local AI client configure stdio through the pairing helper without pasting a token or setting an environment variable. It defaults to the current project and offers a global option. All six HTTP templates remain under **Manual setup**.
+- Settings and review pages default to Simplified Chinese. Select **English** in the header to switch languages. Both pages remember the same preference.
+- For first-time pairing, the extension discovers the local port and verifies the server. Review the data sharing notice and click **允许配对** (Allow pairing). You no longer need to enter a port, copy a pairing key, or select a configuration file. The extension retries automatically while the server is offline.
+- The Windows installer registers a Thunderbird Native Messaging pairing helper for the current user. The uninstaller removes the registration. For source builds on Windows, Linux, and macOS, `bun run setup` compiles and registers the helper. Run `bun run setup --unregister` to unregister just the helper.
+- The extension now requires `nativeMessaging`. The helper’s manifest allows only the Thunder MCP extension. The pairing key passes through a dedicated pipe from the helper to the extension background page and stays out of the settings page, HTTP, and WebSocket traffic.
+- Existing 1.1.0 pairings continue to work with bridge protocol v6. Client tokens, default access, and deletion confirmation settings are unchanged.
+
 ## 1.1.0
 
 - Added `mail_delete_permanently_request` and `mail_empty_trash_request`, bringing the total to 19 MCP tools. The bridge now uses protocol v6. Upgrade the local server and Thunderbird extension together.

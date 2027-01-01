@@ -1,4 +1,4 @@
-# Thunder MCP 1.1 架构
+# Thunder MCP 1.2 架构
 
 **简体中文** | [English](architecture.en.md)
 
@@ -6,11 +6,14 @@
 
 ## 运行边界
 
-每个本机用户运行一个 Bun 进程，支持多个 MCP 客户端。一个服务只配对一个 Thunderbird 配置文件。扩展主动发起 WebSocket 连接，所有邮件操作均由 Thunderbird 的 MailExtension API 执行。服务无需 IMAP 或 SMTP 密码。
+每个本机用户运行一个常驻服务，支持多个 MCP 客户端。一个服务只配对一个 Thunderbird 配置文件。首次配对时，Thunderbird 按需启动本机配对助手。扩展主动发起 WebSocket 连接，所有邮件操作均由 Thunderbird 的 MailExtension API 执行。服务无需 IMAP 或 SMTP 密码。
 
 ```mermaid
 flowchart TB
   A["本机 MCP 客户端"] -->|Streamable HTTP| M
+  H["当前用户的本机配对助手"]
+  A -->|stdio| L["配对助手的 stdio 模式"]
+  L -->|Streamable HTTP| M
   subgraph S["Bun.serve · 127.0.0.1"]
     M["/mcp · Bearer 令牌"] --> P["工具注册与账户范围"]
     P --> G["请求关联、超时与取消"]
@@ -19,7 +22,8 @@ flowchart TB
     W <--> X["接入开关、客户端与令牌管理"]
   end
   subgraph T["Thunderbird"]
-    B["扩展后台"] <--> W
+    B["扩展后台"] <-->|WebSocket| W
+    B <-->|Native Messaging| H
     O["本机扩展设置"] <--> B
     B --> R["只读查询与短期引用"]
     B --> J["待确认操作和结果记录"]
@@ -61,7 +65,16 @@ packages/
     ├── index.ts                版本、帧格式、身份验证
     ├── admin.ts                仅供已配对扩展使用的接入管理消息
     └── mail.ts                 Zod 命令、结果和错误类型
-scripts/                        配置初始化、扩展打包、Windows 分发
+scripts/
+├── native-host.ts              查找并核实本机服务，处理配对请求
+├── native-registration.ts      注册和注销当前用户的配对助手
+├── pairing.ts                  独立配对助手入口
+├── build-helper.ts             编译用于源码安装的配对助手
+├── setup.ts                    初始化开发环境并安装配对助手
+├── build-extension.ts          构建扩展
+├── release.ts                  打包发行版及源码
+├── release-version.ts          同步发布版本
+└── windows.ts                  Windows 安装、启动和卸载
 tests/
 ├── contract/                   协议契约
 ├── integration/                多客户端、连接、附件和错误
@@ -77,21 +90,32 @@ tests/
 - 扩展使用独立密钥。握手中的 HMAC-SHA256 证明绑定随机数、角色、扩展和协议版本以及 Thunderbird 版本。首次通过验证后记录扩展来源。其他配置文件无法替换已连接的扩展。
 - `clientId` 与 `accountIds` 由服务依据令牌注入，不接受客户端自行声明。主令牌可按配置限制账户。附加客户端默认隐藏修改工具。共享一个令牌的会话会拥有相同的客户端身份。
 - 配对密钥和服务凭据保存在用户私有目录。扩展通过 `storage.local` 保存配对设置和限时操作记录。日志不记录邮件和凭据。正文和预览只在内存中短期处理，显式下载、保存的草稿和实际邮件由各自的存储位置保留。
-- 扩展必需 `accountsRead`、`messagesRead`、本地存储及回环连接。可选权限包括移动邮件（`messagesMove`）、标记和标签（`messagesUpdate`）、永久删除和清空垃圾箱（`messagesDelete`）、草稿（`compose` 与 `compose.save`）和发送（`compose.send`）。永久删除权限默认关闭，独立于移动权限。只有下文所述三项删除操作可以关闭逐批确认。
+- 扩展需要 `accountsRead`、`messagesRead`、`nativeMessaging`、本地存储及回环连接。可选权限包括移动邮件（`messagesMove`）、标记和标签（`messagesUpdate`）、永久删除和清空垃圾箱（`messagesDelete`）、草稿（`compose` 与 `compose.save`）和发送（`compose.send`）。永久删除权限默认关闭，独立于移动权限。只有下文所述三项删除操作可以关闭逐批确认。
 
 ### 配对与接入管理
 
-首次配对时，可手动填写端口和配对密钥，或在扩展设置中选择本机服务的 `config.json`。导入只使用 `port` 和 `pairingKey` 填表，不改写文件。用户阅读共享说明并同意后，扩展才保存配对信息并发起连接。
+Windows 发行版在 `thunder-mcp.exe` 中包含本机配对助手 `net.thundermcp.pairing`。安装和卸载脚本分别为当前用户注册、注销助手。源码用户可在 Windows、Linux 和 macOS 上用 `bun run setup` 编译并注册独立助手 `thunder-mcp-pairing`（Windows 上为 `thunder-mcp-pairing.exe`），用 `bun run setup --unregister` 单独注销。助手的注册清单只允许 Thunder MCP 的扩展 ID。
+
+扩展后台通过 Thunderbird 的 [Native Messaging 接口](https://webextension-api.thunderbird.net/en/mv2/runtime.html) 与助手通信。首次配对分为两步。
+
+1. **发现服务。** 设置页可见时，扩展后台通过 `discover` 请求助手核实本机服务。助手只探测私有配置指定的回环端口，检查扩展来源，再用 `/bridge` 握手验证服务端证明。探测不会建立邮件会话。服务离线时扩展自动重试。核验成功后，助手只返回就绪状态和端口，设置页显示实际回环地址和数据共享范围。
+2. **用户授权。** 用户点击“允许配对”后，扩展后台用已发现的端口发送 `pair` 请求。助手重新核对端口和服务身份，再通过专用管道向扩展后台返回配对密钥。密钥不交给设置页，也不通过 HTTP 或 WebSocket 发送。扩展保存配对信息并建立经过身份验证的桥接连接。已有的 1.1.0 配对继续有效。
+
+`discover` 和 `pair` 只用于本机助手。它们既不是 MCP 工具，也不能通过桥接协议调用。
 
 `/mcp` 只向持有有效 Bearer 令牌的客户端提供工具。授权管理由扩展设置页发起，经过扩展后台和已验证的 `/bridge` 连接，使用独立的 `admin` 和 `adminResult` 帧。MCP 客户端没有相应管理工具。暂停接入后 `/mcp` 返回 HTTP 403，管理员仍可通过配对连接恢复接入。
 
-管理员可管理 `default` 和最多 32 个附加客户端的独立令牌、账户范围和“允许修改”权限。附加客户端默认只读，可单独移除。设置页可复制地址、令牌或 Bearer 值，配置模板只含占位符或变量引用，不会修改第三方配置。
+管理员可管理 `default` 和最多 32 个附加客户端的独立令牌、账户范围和“允许修改”权限。附加客户端默认只读，可单独移除。设置页可复制地址、令牌或 Bearer 值。
+
+“AI 快速配置”默认仅用于当前项目，可切换到当前用户的全局配置。提示词让本机 AI 调用已注册助手的 `mcp-config <客户端名称>` 命令，合并输出的 stdio 配置项 `{ command, args }`，再用 `mail_status` 验证连接。提示词和输出均不含令牌。
+
+MCP 客户端通过 stdio 启动助手。助手根据绑定标识在本机读取对应令牌，将请求转发到已运行的 HTTP 服务，沿用该客户端的账户范围和权限。重置令牌或移除客户端会使原绑定失效。手动配置仍可直接使用 HTTP。
 
 管理写入使用版本号避免旧页面覆盖新设置。服务核对磁盘内容，通过临时文件替换配置，成功后立即切换访问权限。服务停止使用旧请求处理器，扩展重建邮件会话。旧引用、游标、草稿发送资格和待审清单随之失效。读取设置或复制凭据不会重置会话。
 
 ### 桥接协议 v6
 
-本机服务和扩展需同步升级。v6 增加 `delete.request` 和 `emptyTrash.request` 两条命令，扩展与服务共用回执格式。桥接协议版本与 MCP 客户端使用的 Streamable HTTP 传输相互独立。
+1.2.0 沿用 1.1.0 的桥接协议 v6。单击配对不改变 MCP 工具、回执格式或默认授权。桥接协议版本与 MCP 客户端使用的传输方式相互独立。
 
 ```mermaid
 sequenceDiagram

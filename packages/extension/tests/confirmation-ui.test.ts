@@ -11,6 +11,8 @@ const source = await bundle.outputs[0]!.text();
 
 class Element {
   id = "";
+  ariaExpanded: string | null = null;
+  focused = false;
   textContent = "";
   disabled = false;
   checked = false;
@@ -18,13 +20,20 @@ class Element {
   children: Element[] = [];
   attributes = new Set<string>();
   events: Record<string, (event: object) => void> = {};
-  append(...items: Element[]) { this.children.push(...items); }
+  parent?: Element;
+  append(...items: Element[]) {
+    for (const item of items) {
+      if (item.parent) item.parent.children = item.parent.children.filter(child => child !== item);
+      item.parent = this;
+      this.children.push(item);
+    }
+  }
   prepend(...items: Element[]) { this.children.unshift(...items); }
   toggleAttribute(name: string, value: boolean) {
     if (value) this.attributes.add(name);
     else this.attributes.delete(name);
   }
-  focus() {}
+  focus() { this.focused = true; }
   addEventListener(type: string, fn: (event: object) => void) { this.events[type] = fn; }
   emit(type: string, isTrusted = true) {
     let canceled = false;
@@ -62,6 +71,29 @@ function fixture() {
   controls.render({ paired: true, confirmations: { ...policy } });
   return { controls, node, sent, document, userActivation, banner: root.children[0]! };
 }
+
+test("confirmation rows identify missing permissions and keep the warning with the selected action", () => {
+  const { controls, node, sent } = fixture();
+  expect(node("status-trash").textContent).toContain("移动邮件");
+  for (const kind of ["delete", "emptyTrash"]) expect(node("status-" + kind).textContent).toContain("永久删除");
+  controls.setGrants(new Set(["messagesDelete", "messagesMove"]));
+  const warning = node("warning");
+  node("delete").emit("click");
+  expect(node("delete").ariaExpanded).toBe("true");
+  expect(warning.parent).toBe(node("delete").parent!.parent!);
+  node("trash").emit("click");
+  expect(node("delete").ariaExpanded).toBe("false");
+  expect(warning.parent).toBe(node("trash").parent!.parent!);
+  expect(warning.children[0]!.textContent).toContain("移入垃圾箱");
+  warning.events.keydown!({ key: "Escape" });
+  expect(warning.hidden).toBe(true);
+  expect(node("trash").focused).toBe(true);
+  expect(node("trash").ariaExpanded).toBe("false");
+  node("emptyTrash").emit("click");
+  node("emptyTrash").emit("click");
+  expect(warning.hidden).toBe(true);
+  expect(sent).toEqual([]);
+});
 
 test("turning off review needs a real local click, explicit risk acknowledgement, and a second click", async () => {
   const { controls, node, sent, document, userActivation } = fixture();

@@ -89,7 +89,8 @@ export async function prepareDelete(
   }
   await checkSource();
   return {
-    preview: { ...batch.preview, kind: "delete", destinationName: "", details: "账户 ID 为 " + batch.accountId },
+    preview: { ...batch.preview, kind: "delete", destinationName: "",
+      details: "账户 ID 为 " + batch.accountId, detailsEn: "Account ID: " + batch.accountId },
     locks: batch.locks,
     async validate() {
       await checkSource();
@@ -158,7 +159,9 @@ export async function prepareEmptyTrash(
 
   return {
     preview: { kind: "emptyTrash", accountName, folderName, destinationName: "", messages, total: expected.size,
-      details: "账户 ID 为 " + accountId + "。仅删除申请时直接位于垃圾箱中的邮件，不含子文件夹和后来移入的邮件。" },
+      details: "账户 ID 为 " + accountId + "。仅删除申请时直接位于垃圾箱中的邮件，不含子文件夹和后来移入的邮件。",
+      detailsEn: "Account ID: " + accountId + ". Only messages directly in Trash when the request was made will be deleted. " +
+        "Messages in subfolders and later arrivals are excluded." },
     locks: Array.from(expected.keys(), id => messageLock(accountId, folderId, id)),
     validate,
     async run(_index, stopped) {

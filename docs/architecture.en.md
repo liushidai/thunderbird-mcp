@@ -1,4 +1,4 @@
-# Thunder MCP 1.1 Architecture
+# Thunder MCP 1.2 Architecture
 
 [简体中文](architecture.md) | **English**
 
@@ -6,11 +6,14 @@
 
 ## Runtime architecture
 
-Each local user runs one Bun process that can serve multiple MCP clients. The server pairs with a single Thunderbird profile. The extension initiates the WebSocket connection and performs all mail operations through Thunderbird’s MailExtension APIs. The server needs no IMAP or SMTP passwords.
+Each local user runs one persistent server that can serve multiple MCP clients. The server pairs with a single Thunderbird profile. During initial pairing, Thunderbird starts the local pairing helper on demand. The extension initiates the WebSocket connection and performs all mail operations through Thunderbird’s MailExtension APIs. The server needs no IMAP or SMTP passwords.
 
 ```mermaid
 flowchart TB
   A["Local MCP clients"] -->|Streamable HTTP| M
+  H["Per-user pairing helper"]
+  A -->|stdio| L["Pairing helper in stdio mode"]
+  L -->|Streamable HTTP| M
   subgraph S["Bun.serve · 127.0.0.1"]
     M["/mcp · Bearer token"] --> P["Tool registration and account scope"]
     P --> G["Request tracking, timeouts and cancellation"]
@@ -19,7 +22,8 @@ flowchart TB
     W <--> X["MCP access, clients and tokens"]
   end
   subgraph T["Thunderbird"]
-    B["Extension background page"] <--> W
+    B["Extension background page"] <-->|WebSocket| W
+    B <-->|Native Messaging| H
     O["Local extension settings"] <--> B
     B --> R["Read-only queries and short-lived references"]
     B --> J["Pending operations and results"]
@@ -61,7 +65,16 @@ packages/
     ├── index.ts                Versions, frame formats and authentication
     ├── admin.ts                Access management messages for the paired extension
     └── mail.ts                 Zod schemas for commands, results and errors
-scripts/                        Initial configuration, extension packaging and Windows distribution
+scripts/
+├── native-host.ts              Local server discovery, verification and pairing
+├── native-registration.ts      Per-user helper registration and removal
+├── pairing.ts                  Standalone pairing helper entry point
+├── build-helper.ts             Pairing helper compilation for source installations
+├── setup.ts                    Development setup and pairing helper installation
+├── build-extension.ts          Extension build
+├── release.ts                  Release and source archives
+├── release-version.ts          Release version synchronization
+└── windows.ts                  Windows installation, startup and removal
 tests/
 ├── contract/                   Protocol contracts
 ├── integration/                Multiple clients, connections, attachments and errors
@@ -77,21 +90,32 @@ The dependency graph is `server → protocol ← extension`. Neither side import
 - The extension uses a separate pairing key. The HMAC-SHA256 handshake proof covers the nonces, role, extension version, protocol version and Thunderbird version. After the first successful authentication, the server records the extension’s origin. Another profile cannot replace an active extension connection.
 - The server derives `clientId` and `accountIds` from the token. Clients cannot supply their own values. The configuration can limit which accounts the primary token can access. By default, the server hides tools that modify mail from additional clients. Sessions that share a token share a client identity.
 - The pairing key and server credentials reside in a private directory for the local user. The extension keeps pairing settings and time-limited operation records in `storage.local`. Logs exclude mail and credentials. The bridge processes message bodies and previews temporarily in memory. Explicit downloads, saved drafts and mail remain in their respective storage locations.
-- The extension requires `accountsRead`, `messagesRead`, local storage and loopback access. Optional permissions cover moving messages (`messagesMove`), changing read status and tags (`messagesUpdate`), permanent deletion and emptying Trash (`messagesDelete`), saving drafts (`compose` and `compose.save`) and sending mail (`compose.send`). Permanent deletion is disabled by default and requires a separate grant from moving messages. Only the three deletion actions described below support turning off confirmation.
+- The extension requires `accountsRead`, `messagesRead`, `nativeMessaging`, local storage and loopback access. Optional permissions cover moving messages (`messagesMove`), changing read status and tags (`messagesUpdate`), permanent deletion and emptying Trash (`messagesDelete`), saving drafts (`compose` and `compose.save`) and sending mail (`compose.send`). Permanent deletion is disabled by default and requires a separate grant from moving messages. Only the three deletion actions described below support turning off confirmation.
 
 ### Pairing and access management
 
-For initial pairing, the user enters the port and pairing key or selects the local server’s `config.json` in the extension settings. Import uses only `port` and `pairingKey` to populate the form and leaves the file unchanged. The extension saves the pairing details and connects after the user reviews the data sharing notice and consents.
+The Windows release includes the local pairing helper `net.thundermcp.pairing` in `thunder-mcp.exe`. The installer registers it for the current user, and the uninstaller removes the registration. For source builds on Windows, Linux and macOS, `bun run setup` compiles and registers the standalone helper `thunder-mcp-pairing` (`thunder-mcp-pairing.exe` on Windows). The command `bun run setup --unregister` removes just the registration. The helper’s manifest allows only the Thunder MCP extension ID.
+
+The extension background page uses Thunderbird’s [Native Messaging API](https://webextension-api.thunderbird.net/en/mv2/runtime.html) to communicate with the helper. Initial pairing takes place in two steps.
+
+1. **Server discovery.** While the settings page is visible, the extension background page asks the helper to verify the local server with a `discover` request. The helper checks the extension origin and probes only the loopback port in the private configuration. It verifies the server’s proof during a `/bridge` handshake without establishing a mail session. The extension retries automatically if the server is offline. On success, the helper returns only the ready status and port. The settings page shows the actual loopback address and the data sharing notice.
+2. **User consent.** When the user clicks **允许配对** (Allow pairing), the extension background page sends a `pair` request with the discovered port. The helper rechecks the port and server identity before returning the pairing key through a dedicated pipe to the background page. The key never passes through the settings page, HTTP or WebSocket. The extension saves the pairing and establishes an authenticated bridge connection. Existing 1.1.0 pairings remain valid.
+
+The `discover` and `pair` messages are exclusive to the local helper. Neither MCP clients nor the WebSocket bridge can invoke them.
 
 The `/mcp` endpoint serves tools to clients with valid Bearer tokens. Access management starts in the extension’s settings page. The background page uses separate `admin` and `adminResult` frames over the authenticated `/bridge` connection. MCP clients have no access management tools. Pausing access makes `/mcp` return HTTP 403. Administrators can still resume access through the paired connection.
 
-Administrators can manage individual tokens, account scopes and write access for `default` and up to 32 additional clients. Additional clients start with read-only access and can be removed individually. The settings page can copy the address, token or Bearer value. Templates use placeholders or variable references and leave third-party configuration files untouched.
+Administrators can manage individual tokens, account scopes and write access for `default` and up to 32 additional clients. Additional clients start with read-only access and can be removed individually. The settings page can copy the address, token or Bearer value.
+
+AI quick setup defaults to the current project and offers a global option for the current user. The prompt asks the local AI to run the registered helper with `mcp-config <client-name>`, merge the resulting stdio entry `{ command, args }` and verify the connection with `mail_status`. Both the prompt and the output omit the token.
+
+The MCP client starts the helper in stdio mode. The helper uses a binding identifier to read the corresponding token locally and forwards requests to the running HTTP server. The client retains its account scope and permissions. Resetting the token or removing the client invalidates the binding. Manual setup still supports direct HTTP connections.
 
 Access updates include a revision to prevent stale settings pages from overwriting newer changes. The server checks the file on disk and writes the new configuration to a temporary file before replacing the original. Once the save succeeds, the new access settings take effect immediately. The server retires the old request handlers, and the extension creates a new mail session. Message references, cursors, draft sending eligibility and pending reviews from the old session expire. Viewing settings or copying credentials preserves the session.
 
 ### Bridge protocol v6
 
-Upgrade the local server and extension together. Version 6 adds the `delete.request` and `emptyTrash.request` commands. Both sides use the same receipt schema. The bridge protocol version is independent of the Streamable HTTP transport used by MCP clients.
+Version 1.2.0 keeps bridge protocol v6 from 1.1.0. One-click pairing leaves MCP tools, receipts and default permissions unchanged. The bridge protocol version is independent of the transport used by MCP clients.
 
 ```mermaid
 sequenceDiagram

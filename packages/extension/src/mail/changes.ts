@@ -37,11 +37,17 @@ async function tagDetails(api: MailAPI, add: string[], remove: string[]) {
   const { tags } = await listTags(api);
   const labels = new Map(tags.map(({ key, tag }) => [key, tag]));
   if (!keys.every((key) => labels.has(key))) throw new MailError("INVALID_ARGUMENT");
-  const names = (items: string[]) => items.map((key) => labels.get(key) + " (" + key + ")").join("、");
-  return [
-    add.length && "添加标签 " + names(add),
-    remove.length && "移除标签 " + names(remove),
+  const names = (items: string[]) => items.map((key) => labels.get(key) + " (" + key + ")");
+  const added = names(add);
+  const removed = names(remove);
+  const describe = (addLabel: string, removeLabel: string, separator: string) => [
+    added.length && addLabel + added.join(separator),
+    removed.length && removeLabel + removed.join(separator),
   ].filter(Boolean).join("\n");
+  return {
+    details: describe("添加标签 ", "移除标签 ", "、"),
+    detailsEn: describe("Add tags: ", "Remove tags: ", ", "),
+  };
 }
 
 export async function prepareChange(
@@ -62,8 +68,10 @@ export async function prepareChange(
     req.method === "mark.request" ? { read: req.params.read } : {
     add: [...req.params.add], remove: [...req.params.remove],
   };
-  const details = "read" in change ? (change.read ? "标记为已读" : "标记为未读") :
-    await tagDetails(api, change.add, change.remove);
+  const description = "read" in change ? {
+    details: change.read ? "标记为已读" : "标记为未读",
+    detailsEn: change.read ? "Mark as read" : "Mark as unread",
+  } : await tagDetails(api, change.add, change.remove);
 
   const updates = batch.states.map<Update>((before) => {
     if ("read" in change) {
@@ -79,8 +87,9 @@ export async function prepareChange(
 
   async function recheck() {
     await requireUpdate(api);
-    if ("add" in change && await tagDetails(api, change.add, change.remove) !== details) {
-      throw new MailError("STALE_REF");
+    if ("add" in change) {
+      const current = await tagDetails(api, change.add, change.remove);
+      if (current.details !== description.details || current.detailsEn !== description.detailsEn) throw new MailError("STALE_REF");
     }
   }
 
@@ -94,7 +103,7 @@ export async function prepareChange(
   }
 
   return {
-    preview: { ...batch.preview, kind: "read" in change ? "mark" : "tags", destinationName: "", details },
+    preview: { ...batch.preview, kind: "read" in change ? "mark" : "tags", destinationName: "", ...description },
     locks: batch.locks,
     async validate() {
       await recheck();

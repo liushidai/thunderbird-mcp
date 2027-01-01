@@ -5,6 +5,9 @@ import { join, dirname, posix } from "node:path";
 import { tmpdir } from "node:os";
 import { unzipSync } from "fflate";
 import { version } from "../../package.json";
+import manifestJson from "../../packages/extension/manifest.json";
+import { NATIVE_HOST, nonce, PROTOCOL_VERSION } from "@thunder-mcp/protocol";
+import { unregisterNativeHost } from "../../scripts/native-registration";
 import { loadConfig } from "../../packages/server/src/config";
 import { postMcp, parseMcpResponse } from "../mcp";
 
@@ -15,7 +18,25 @@ const bundle = join(temp, "bundle");
 const app = join(home, "app-" + version);
 const pkg = "Thunder-MCP-" + version + "-Windows-x64.zip";
 const bin = "thunder-mcp.exe";
-const env = { ...process.env, THUNDER_MCP_HOME: home };
+const name = NATIVE_HOST + ".test_" + crypto.randomUUID().replaceAll("-", "");
+const host = { name, executable: join(app, bin), extensionId: manifestJson.browser_specific_settings.gecko.id,
+  manifestPath: join(app, name + ".json") };
+const env = { ...process.env, THUNDER_MCP_HOME: home, THUNDER_MCP_TEST_HOST: name };
+function nativeMessage(request: object, id = host.extensionId, size?: number) {
+  const body = Buffer.from(JSON.stringify(request));
+  const header = Buffer.alloc(4);
+  header.writeUInt32LE(size ?? body.length);
+  const child = Bun.spawnSync([host.executable, host.manifestPath, id], {
+    cwd: temp, stdin: Buffer.concat([header, body]), timeout: 8_000,
+  });
+  assert.equal(child.stderr.length, 0);
+  if (child.exitCode !== 0) {
+    assert.equal(child.stdout.length, 0);
+    return null;
+  }
+  assert.equal(child.stdout.readUInt32LE(), child.stdout.length - 4);
+  return JSON.parse(child.stdout.subarray(4).toString());
+}
 const run = (cmd: string) => {
   const proc = Bun.spawnSync([join(bundle, bin), cmd], { cwd: temp, env, timeout: 30_000 });
   assert.equal(proc.exitCode, 0, proc.stderr.toString());
@@ -64,6 +85,10 @@ try {
   const first = run("install");
   const config = loadConfig(home);
   assert(!first.includes(config.pairingKey) && !first.includes(config.token));
+  const registration = JSON.parse(readFileSync(host.manifestPath, "utf8"));
+  assert.equal(registration.name, name);
+  assert.equal(registration.path, host.executable);
+  assert.deepEqual(registration.allowed_extensions, [host.extensionId]);
   run("install");
   assert(config.token === loadConfig(home).token, "Installer overwrote the token");
   assert.equal(hash(readFileSync(join(app, xpi))), hash(files[xpi]!));
@@ -92,15 +117,54 @@ try {
         await Bun.sleep(100);
       }
     }
+    const discover = { type: "discover", version: PROTOCOL_VERSION, extensionVersion: version,
+      thunderbirdVersion: "140.0", origin: "moz-extension://" + crypto.randomUUID() };
+    assert.equal(nativeMessage(discover, "other@example.invalid"), null);
+    assert.equal(nativeMessage(discover, host.extensionId, 4097), null);
+    assert.deepEqual(nativeMessage(discover), { state: "ready", port: config.port });
+    const response = nativeMessage({ ...discover, type: "pair", port: config.port });
+    assert(response?.state === "paired" && response.port === config.port && response.pairingKey === config.pairingKey);
+    assert(!JSON.stringify(response).includes(config.token));
+    assert(!existsSync(join(home, "extension.origin")));
+
+    // Simulate a pinned profile in this disposable installation, then use the
+    // same command and arguments the prompt asks an AI client to configure.
+    writeFileSync(join(home, "extension.origin"), discover.origin, { flag: "wx" });
+    const entry = Bun.spawnSync([registration.path, "mcp-config", "default"], { cwd: temp, env, timeout: 10_000 });
+    assert.equal(entry.exitCode, 0, entry.stderr.toString());
+    const json = entry.stdout.toString();
+    assert(!json.includes(config.token) && !json.includes(config.pairingKey));
+    const spec = JSON.parse(json);
+    assert.equal(spec.command, host.executable);
+    assert.equal(spec.args[0], "stdio");
+    assert.match(spec.args[1], /^[a-f0-9]{32}$/);
+    const statusRequest = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "mail_status", arguments: {} } };
+    const check = () => Bun.spawnSync([spec.command, ...spec.args], {
+      cwd: temp, env, timeout: 10_000, stdin: Buffer.from(JSON.stringify(statusRequest) + "\n"),
+    });
+    const status = check();
+    assert.equal(status.exitCode, 0, status.stderr.toString());
+    assert(!status.stdout.includes(config.token) && !status.stdout.includes(config.pairingKey));
+    assert.equal(JSON.parse(status.stdout.toString()).result.structuredContent.serverVersion, version);
+    writeFileSync(join(home, "config.json"), JSON.stringify({ ...config, token: nonce() }));
+    try {
+      const invalid = check();
+      assert.equal(invalid.exitCode, 1);
+      assert.equal(invalid.stdout.length, 0);
+    } finally {
+      writeFileSync(join(home, "config.json"), JSON.stringify(config));
+    }
   } finally {
     if (proc.exitCode === null) proc.kill();
     await proc.exited;
   }
   run("uninstall");
+  assert(!existsSync(host.manifestPath));
   assert(!existsSync(join(app, bin)) && !existsSync(join(app, xpi)));
   assert(config.token === loadConfig(home).token);
-  console.log("Windows release verified: checksums, clean install, reinstall, MCP status, uninstall and config preservation.");
+  console.log("Windows release verified: checksums, install, reinstall, MCP status, native pairing, stdio setup and revocation, uninstall and config preservation.");
 } finally {
+  if (existsSync(host.manifestPath)) unregisterNativeHost(host);
   assert(dirname(temp) === base && realpathSync(temp) === temp);
   rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 250 });
 }
