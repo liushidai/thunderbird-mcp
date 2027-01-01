@@ -1,0 +1,7 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["bun"]
+  },
+  "include": ["scripts/**/*.ts", "tests/**/*.ts", "packages/extension/tests/**/*.ts", "packages/extension/src/messenger.d.ts"]
+}

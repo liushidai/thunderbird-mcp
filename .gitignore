@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.env
+.env.*
+*.log
+*.tsbuildinfo
+.idea/
+.vscode/
+.DS_Store
+mise.local.toml
+.thunder-mcp/
+config.json
+extension.origin
+coverage/

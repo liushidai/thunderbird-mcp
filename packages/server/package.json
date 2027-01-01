@@ -1,0 +1,11 @@
+{
+  "name": "@thunder-mcp/server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.6.0",
+    "@thunder-mcp/protocol": "workspace:*",
+    "zod": "4.6.7"
+  }
+}

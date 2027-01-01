@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Thunder MCP · 确认邮件操作</title>
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="index.js"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <svg viewBox="0 0 40 40" aria-hidden="true" width="38" height="38">
+          <rect width="40" height="40" rx="12" fill="currentColor" />
+          <path fill="white" d="M24 5 9 22h9l-2 13 15-18h-9z" />
+        </svg>
+        <strong>Thunder MCP</strong>
+        <button id="refresh" type="button">刷新列表</button>
+      </header>
+      <section id="picker" hidden aria-labelledby="picker-label">
+        <label id="picker-label" for="requests">有多个待确认操作，请选择要核对的请求</label>
+        <select id="requests" autocomplete="off"></select>
+      </section>
+      <p id="status" role="status">正在读取待确认操作…</p>
+      <section id="review" hidden aria-labelledby="title">
+        <div class="row">
+          <h1 id="title"></h1>
+          <span id="timer" role="timer"></span>
+        </div>
+        <dl>
+          <div><dt>请求来源</dt><dd id="client"></dd></div>
+          <div><dt>邮箱账户</dt><dd id="account"></dd></div>
+          <div><dt>原文件夹</dt><dd id="folder"></dd></div>
+          <div><dt>目标文件夹</dt><dd id="destination"></dd></div>
+          <div><dt>操作编号</dt><dd id="operation"></dd></div>
+        </dl>
+        <p id="details" hidden></p>
+        <div id="compose" hidden>
+          <dl>
+            <div><dt>发件人</dt><dd id="from"></dd></div>
+            <div><dt>收件人</dt><dd id="to"></dd></div>
+            <div><dt>抄送</dt><dd id="cc"></dd></div>
+            <div><dt>密送</dt><dd id="bcc"></dd></div>
+            <div><dt>主题</dt><dd id="subject"></dd></div>
+          </dl>
+          <h2>邮件正文</h2>
+          <div id="body"></div>
+        </div>
+        <ol id="messages" aria-label="邮件清单"></ol>
+        <p id="notice"></p>
+        <div id="send-confirmation" hidden>
+          <label class="consent">
+            <input id="confirm-send" type="checkbox" autocomplete="off" />
+            <span>我已核对发件人、所有收件人和邮件内容，同意立即发送。</span>
+          </label>
+        </div>
+        <div class="buttons">
+          <button type="button" id="reject" disabled>拒绝</button>
+          <button type="button" id="approve" disabled>确认</button>
+        </div>
+      </section>
+      <footer>只有在此页面确认后，扩展才会执行选中的操作。关闭此页面不会自动批准。</footer>
+    </main>
+  </body>
+</html>

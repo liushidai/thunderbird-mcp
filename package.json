@@ -1,0 +1,26 @@
+{
+  "name": "thunder-mcp",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.5.0",
+  "workspaces": ["packages/*"],
+  "scripts": {
+    "setup": "bun scripts/setup.ts",
+    "dev": "bun --watch packages/server/src/main.ts",
+    "start": "bun packages/server/src/main.ts",
+    "build": "bun run build:server && bun run build:extension",
+    "build:server": "bun build packages/server/src/main.ts --target=bun --outfile dist/server.js",
+    "build:extension": "bun scripts/build-extension.ts",
+    "typecheck": "tsc -p packages/protocol && tsc -p packages/extension && tsc -p packages/server && tsc -p tsconfig.json",
+    "test": "bun test",
+    "test:thunderbird": "bun run build:extension && bun tests/thunderbird/smoke.ts",
+    "release:windows": "bun run typecheck && bun test && bun run build && bun scripts/release.ts && bun tests/windows/release.ts"
+  },
+  "devDependencies": {
+    "@thunder-mcp/protocol": "workspace:*",
+    "@types/bun": "1.5.0",
+    "fflate": "0.8.4",
+    "typescript": "7.1.2"
+  }
+}

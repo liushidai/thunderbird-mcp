@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Thunder MCP · 本机连接</title>
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="index.js"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <svg viewBox="0 0 40 40" aria-hidden="true" width="38" height="38">
+          <rect width="40" height="40" rx="12" fill="currentColor" />
+          <path fill="white" d="M24 5 9 22h9l-2 13 15-18h-9z" />
+        </svg>
+        <strong>Thunder MCP</strong>
+        <span id="version"></span>
+      </header>
+      <section aria-labelledby="heading">
+        <div class="row">
+          <h1 id="heading">本机连接</h1>
+          <span id="status" role="status">正在读取</span>
+        </div>
+        <p id="detail">正在检查 Thunderbird 扩展设置。</p>
+        <div id="actions" hidden>
+          <code id="endpoint"></code>
+          <div class="permission">
+            <h2>可选权限</h2>
+            <p class="note">开启权限后，客户端可提交操作申请。每批操作仍需你在 Thunderbird 中确认。</p>
+            <div class="row grant">
+              <div><b>移动、归档、移入垃圾箱</b><p id="move-status">正在检查权限…</p></div>
+              <button id="toggle-move" type="button" disabled>开启移动</button>
+            </div>
+            <div class="row grant">
+              <div><b>更改已读状态和标签</b><p id="update-status">正在检查权限…</p></div>
+              <button id="toggle-update" type="button" disabled>开启标记</button>
+            </div>
+            <div class="row grant">
+              <div><b>新建与回复草稿</b><p id="draft-status">正在检查权限…</p></div>
+              <button id="toggle-draft" type="button" disabled>开启起草</button>
+            </div>
+            <div class="row grant">
+              <div><b>发送邮件</b><p id="send-status">正在检查权限…</p></div>
+              <button id="toggle-send" type="button" disabled>开启发送</button>
+            </div>
+            <p class="note">起草与发送分别授权。每次发送前请在确认页面核对邮件和收件人。关闭起草会同时关闭发送。</p>
+            <button id="review" type="button">查看待确认操作</button>
+          </div>
+          <div class="row">
+            <button id="reconnect" type="button">重新连接</button>
+            <button id="disconnect" type="button">解除配对</button>
+          </div>
+          <p class="note">解除配对会断开连接、删除已保存的配对密钥并撤销可选权限。已下载的附件仍保留在本机。</p>
+        </div>
+        <form id="settings" autocomplete="off" hidden>
+          <label for="port">本机服务端口</label>
+          <div class="address">
+            <span>127.0.0.1</span>
+            <input id="port" type="number" min="1024" max="65535" required />
+          </div>
+          <label for="key">扩展配对密钥</label>
+          <input id="key" type="password" autocomplete="off" required pattern="[a-f0-9]{64}"
+            placeholder="粘贴 64 位配对密钥" title="请输入 64 位小写十六进制配对密钥" aria-describedby="key-hint" />
+          <p id="key-hint" class="note">请粘贴本机 config.json 中的 pairingKey 值。token 仅供 MCP 客户端使用。</p>
+          <p class="notice">附件将保存到本机。MCP 客户端可能将邮件及下载的附件交给其 AI 服务处理，请确认这些数据适合共享。</p>
+          <label class="consent">
+            <input id="consent" type="checkbox" required />
+            <span>我同意保存配对密钥，并允许已授权的本机 MCP 客户端查看连接状态和版本、列出账户与文件夹、搜索邮件、读取正文与附件信息、下载附件。</span>
+          </label>
+          <button id="pair" type="submit" disabled>保存并连接</button>
+        </form>
+        <p id="error" role="alert" hidden></p>
+      </section>
+      <footer>默认只读。扩展没有永久删除邮件的权限。</footer>
+    </main>
+  </body>
+</html>
