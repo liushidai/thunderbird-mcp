@@ -4,12 +4,14 @@ export interface ReviewItem {
   reviewId: string;
   operationId: string;
   clientId: string;
-  kind: "trash" | "move" | "archive" | "mark" | "tags" | "draft" | "reply" | "send";
+  kind: "trash" | "move" | "archive" | "mark" | "tags" | "draft" | "reply" | "send" | "delete" | "emptyTrash";
   accountName: string;
   folderName: string;
   destinationName: string;
   expiresAt: number;
   messages: { author: string; subject: string; date: string }[];
+  /** Full message count when the trash preview shows only the first 20. */
+  total?: number;
   details?: string;
   compose?: {
     from: string;

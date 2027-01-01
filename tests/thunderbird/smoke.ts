@@ -6,7 +6,7 @@ import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, normalize, resolve, sep } from "node:path";
 import { commands, downloadOutput, receiptSchema, type Receipt } from "@thunder-mcp/protocol";
-import { destination, fixtureControl, mailbox, makeDriver, makeSeeder, prepareProfile } from "./fixtures";
+import { arrivingSubjects, destination, fixtureControl, mailbox, makeDriver, makeSeeder, prepareProfile } from "./fixtures";
 import manifest from "../../packages/extension/manifest.json";
 import { startServer } from "../../packages/server/src/http";
 import { parseMcpResponse, postMcp } from "../mcp";
@@ -61,7 +61,8 @@ async function marionette(socket: Socket) {
 }
 
 async function checkMail(port: number, token: string, version: string,
-  control: ReturnType<typeof fixtureControl>, downloadDir: string, smtp: ReturnType<typeof smtpSink>) {
+  control: ReturnType<typeof fixtureControl>, downloadDir: string, smtp: ReturnType<typeof smtpSink>,
+  deliverDuringReview: () => Promise<void>) {
   let id = 0;
   async function call(name: string, args: object = {}) {
     const response = await postMcp(port, token, {
@@ -76,6 +77,12 @@ async function checkMail(port: number, token: string, version: string,
 
   const status = await call("mail_status");
   assert.equal(status.connected, true);
+  assert.equal(status.protocolVersion, 6);
+  const list = await postMcp(port, token, { jsonrpc: "2.0", id: ++id, method: "tools/list", params: {} });
+  assert.equal(list.status, 200);
+  const { tools } = parseMcpResponse(await list.text()).result;
+  assert.equal(tools.length, 19);
+  assert.deepEqual(tools.map((t: { name: string }) => t.name).sort(), [...status.capabilities].sort());
   assert.equal(status.thunderbirdVersion, version);
   const { accounts } = commands["accounts.list"].output.parse(await call("mail_list_accounts"));
   assert.equal(accounts.length, 1);
@@ -187,8 +194,81 @@ async function checkMail(port: number, token: string, version: string,
     if (decision === "approve") assert.deepEqual(result.results, ["moved"]);
     await verify(decision === "approve");
   }
+  // Direct deletion must never relocate the selected messages into Trash.
+  const expectTrash = async (...subjects: string[]) => {
+    const found: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const page = await search({ folderId: trash.id, limit: 50, cursor: cursor ?? undefined });
+      found.push(...page.messages.map(m => m.subject));
+      cursor = page.nextCursor;
+    } while (cursor);
+    assert.deepEqual(found.sort(), subjects.sort());
+  };
+  await expectTrash();
+  const emptyTool = "mail_empty_trash_request";
+  const noOp = receiptSchema.parse(await call(emptyTool, { operationId: randomUUID(), accountId }));
+  assert.equal(noOp.kind, "emptyTrash");
+  assert.equal(noOp.state, "completed");
+  assert.equal(noOp.total, 0);
+  assert.deepEqual(noOp.results, []);
+
+  const selected = async () => (await search({ subject: "Remove " })).messages;
+  const verifySelection = async () => {
+    assert.deepEqual((await selected()).map((m) => m.subject).sort(), ["Remove A", "Remove B"]);
+    await expectTrash();
+  };
+  const remove = async (decision: "approve" | "reject") => review(
+    "mail_delete_permanently_request", "delete", { refs: (await selected()).map((m) => m.ref) },
+    decision, verifySelection,
+  );
+  await remove("reject");
+  await verifySelection();
+  assert.deepEqual((await remove("approve")).results, ["deleted", "deleted"]);
+  assert.deepEqual(await selected(), []);
+  await expectTrash();
+  console.log("MCP verified permanent deletion of two selected messages and the empty Trash no-op");
+
+  const direct = (await search({ subject: "Direct action" })).messages;
+  assert.equal(direct.length, 1);
+  control.toggleReview("direct");
+  await waitFor(() => control.ready("direct"), "local opt-in to automatic deletion");
+  const args = { operationId: randomUUID(), refs: [direct[0]!.ref] };
+  const run = () => call("mail_delete_permanently_request", args);
+  assert.equal((await run()).state, "running");
+  await waitFor(async () => {
+    const receipt = await call("mail_operation_status", { operationId: args.operationId });
+    return receipt.state !== "running";
+  }, "automatic deletion without a review tab");
+  assert.equal((await run()).state, "completed");
+  assert.deepEqual((await search({ subject: "Direct action" })).messages, []);
+  assert(control.ready("direct"));
+  control.toggleReview("restore");
+  await waitFor(() => control.ready("restore"), "restore confirmation");
+  console.log("Verified local access settings, direct deletion and restoration of confirmation");
+
   await relocate("trash", "Unrelated", folder.id, trash.id, "reject");
   await relocate("trash", "Unrelated", folder.id, trash.id);
+  await relocate("trash", "Queued earlier", folder.id, trash.id);
+  const snapshot = ["Queued earlier", "Unrelated"];
+  await review(emptyTool, "emptyTrash", { accountId }, "reject", () => expectTrash(...snapshot));
+  await expectTrash(...snapshot);
+  const emptied = await review(emptyTool, "emptyTrash", { accountId }, "approve", async () => {
+    await expectTrash(...snapshot);
+    await deliverDuringReview();
+    await expectTrash(...snapshot, ...arrivingSubjects);
+  });
+  assert.equal(emptied.total, snapshot.length);
+  assert.deepEqual(emptied.results, ["deleted"]);
+  // review() already replayed the request with the same ID after completion.
+  await expectTrash(...arrivingSubjects);
+  console.log("MCP emptied only the approved Trash snapshot and preserved all late arrivals");
+  const bulk = await review(emptyTool, "emptyTrash", { accountId }, "approve", () => expectTrash(...arrivingSubjects));
+  assert.equal(bulk.total, arrivingSubjects.length);
+  assert.deepEqual(bulk.results, ["deleted"]);
+  await expectTrash();
+  console.log("MCP verified a paginated 101-message Trash deletion after a separate approval");
+
   await relocate("move", "Smoke html", folder.id, target.id);
   console.log("MCP verified rejected and approved trash moves, retries and ordinary folder moves");
   const archives = folders.find((f) => f.specialUse.includes("archives"));
@@ -310,16 +390,22 @@ async function smoke(dir: string, smtp: ReturnType<typeof smtpSink>) {
     const bridge = startServer({ port: 0, token, pairingKey, downloadDir });
     const control = fixtureControl();
     try {
-      const seed = makeSeeder(dir, control.url);
-      assert.equal((await command("Addon:Install", { path: seed.path, temporary: true })).value, seed.id);
-      await waitFor(() => control.ready("seeded"), "synthetic Local Folders mail");
-      await command("Addon:Uninstall", { id: seed.id });
+      async function seedMail(late = false) {
+        const seed = makeSeeder(dir, control.url, late);
+        assert.equal((await command("Addon:Install", { path: seed.path, temporary: true })).value, seed.id);
+        try {
+          await waitFor(() => control.ready(late ? "delivered" : "seeded"), "synthetic Local Folders mail");
+        } finally {
+          await command("Addon:Uninstall", { id: seed.id });
+        }
+      }
+      await seedMail();
 
       const { id, path } = makeDriver(dir, xpi, control.url, bridge.port, pairingKey);
       assert.equal((await command("Addon:Install", { path, temporary: true })).value, id);
       await waitFor(() => control.ready("paired") && bridge.status().connected, "options pairing");
       assert.equal(bridge.status().extensionVersion, manifest.version);
-      await checkMail(bridge.port, token, capabilities.browserVersion, control, downloadDir, smtp);
+      await checkMail(bridge.port, token, capabilities.browserVersion, control, downloadDir, smtp, () => seedMail(true));
 
       control.disconnect();
       await waitFor(() => !bridge.status().connected, "disconnect via options page");

@@ -9,6 +9,8 @@ const descriptions: Record<ReviewItem["kind"], string> = {
   draft: "创建草稿",
   reply: "创建回复草稿",
   send: "发送邮件",
+  delete: "永久删除邮件",
+  emptyTrash: "清空垃圾箱",
 };
 
 const byId = (id: string) => document.getElementById(id)!;
@@ -21,9 +23,25 @@ const approve = document.querySelector<HTMLButtonElement>("#approve")!;
 const reject = document.querySelector<HTMLButtonElement>("#reject")!;
 const refresh = document.querySelector<HTMLButtonElement>("#refresh")!;
 const confirmSend = document.querySelector<HTMLInputElement>("#confirm-send")!;
+const confirmDelete = document.querySelector<HTMLInputElement>("#confirm-delete")!;
+const deleteWarning = byId("delete-warning");
+const previewLimit = 20;
 let items: ReviewItem[] = [];
 let selected: ReviewItem | undefined;
 let busy = false;
+let deletionAcknowledged = false;
+
+function isDeletion(kind: ReviewItem["kind"]) {
+  return kind === "delete" || kind === "emptyTrash";
+}
+
+function completeDeletionPreview(item: ReviewItem) {
+  if (!item.accountName.trim() || !item.folderName.trim()) return false;
+  const count = item.messages.length;
+  if (item.kind === "delete") return count > 0 && count <= previewLimit && (item.total === undefined || item.total === count);
+  const total = item.total ?? 0;
+  return Number.isSafeInteger(total) && total > 0 && count >= Math.min(total, previewLimit) && count <= total;
+}
 
 // Mail headers and client-provided labels are untrusted, including bidirectional overrides.
 function plain(text: string) {
@@ -47,6 +65,7 @@ function clearPreview() {
   byId("details").textContent = "";
   renderCompose();
   confirmSend.checked = false;
+  deletionAcknowledged = confirmDelete.checked = false;
   review.hidden = true;
 }
 
@@ -68,16 +87,32 @@ function updateTimer() {
   timer.toggleAttribute("data-expired", expired);
   reject.disabled = busy || expired;
   confirmSend.disabled = busy || expired;
+  confirmDelete.disabled = busy || expired || !isDeletion(selected.kind) || !completeDeletionPreview(selected);
   const missingPreview = ["draft", "reply", "send"].includes(selected.kind) && !selected.compose;
-  approve.disabled = busy || expired || missingPreview || (selected.kind === "send" && !confirmSend.checked);
+  const needsAcknowledgement = isDeletion(selected.kind) &&
+    (confirmDelete.disabled || !deletionAcknowledged || !confirmDelete.checked);
+  approve.disabled = busy || expired || missingPreview || needsAcknowledgement || (selected.kind === "send" && !confirmSend.checked);
 }
 
 function render(item: ReviewItem) {
   selected = item;
-  const { messages, kind } = item;
+  const { kind } = item;
+  const irreversible = isDeletion(kind);
+  const messages = irreversible ? item.messages.slice(0, previewLimit) : item.messages;
+  const total = kind === "emptyTrash" ? (item.total ?? 0) : messages.length;
   const action = descriptions[kind];
-  const count = messages.length ? ` · ${messages.length} 封` : "";
+  const count = total ? ` · ${total} 封` : "";
   byId("title").textContent = action + count;
+  deletionAcknowledged = confirmDelete.checked = false;
+  byId("delete-confirmation").hidden = deleteWarning.hidden = !irreversible;
+  deleteWarning.textContent = "";
+  if (irreversible) {
+    deleteWarning.textContent = !completeDeletionPreview(item)
+      ? "无法核实永久删除范围，已禁止确认。请拒绝后重新申请。"
+      : kind === "emptyTrash"
+        ? `将永久删除申请时此垃圾箱中的全部 ${total} 封邮件，无法撤销。`
+        : `将永久删除以下 ${total} 封邮件，无法撤销。`;
+  }
   byId("client").textContent = plain(item.clientId);
   byId("account").textContent = plain(item.accountName);
   byId("operation").textContent = plain(item.operationId);
@@ -102,12 +137,17 @@ function render(item: ReviewItem) {
     return li;
   }));
   let notice = "请核对全部内容。如需更改范围，请拒绝本次请求并重新申请。";
+  if (kind === "emptyTrash" && completeDeletionPreview(item)) {
+    notice = total > previewLimit
+      ? `这里只列出前 ${previewLimit} 封。确认后全部 ${total} 封都会被永久删除，包括未列出的邮件。`
+      : `已列出此垃圾箱中的全部 ${total} 封邮件。请逐一核对。`;
+  }
   if (kind === "send") notice = "确认后将立即发送邮件，扩展无法撤回。";
   if (kind === "draft" || kind === "reply") notice = "确认后将保存草稿，发送邮件需要单独确认。";
   if (["draft", "reply", "send"].includes(kind) && !item.compose) notice = "邮件预览缺失，无法批准。请拒绝并重新申请。";
   byId("notice").textContent = notice;
-  approve.textContent = kind === "send" ? "确认立即发送" : "确认" + action;
-  approve.toggleAttribute("data-caution", kind === "trash" || kind === "send");
+  approve.textContent = kind === "send" ? "确认立即发送" : "确认" + action + (irreversible ? count : "");
+  approve.toggleAttribute("data-caution", irreversible || kind === "trash" || kind === "send");
   status.hidden = true;
   review.hidden = false;
   updateTimer();
@@ -146,7 +186,10 @@ async function decide(event: Event, decision: "approve" | "reject") {
   if (!event.isTrusted || !navigator.userActivation.isActive || document.hidden || window.top !== window) return;
   if (busy || !selected || selected.expiresAt <= Date.now()) return;
   if (items.length > 1 && requests.value !== selected.reviewId) return;
-  if (decision === "approve" && approve.disabled) return;
+  if (decision === "approve") {
+    updateTimer();
+    if (approve.disabled) return;
+  }
   const { reviewId } = selected;
   busy = requests.disabled = refresh.disabled = true;
   updateTimer();
@@ -170,6 +213,15 @@ requests.addEventListener("change", (event) => {
 });
 refresh.addEventListener("click", () => void load());
 confirmSend.addEventListener("change", updateTimer);
+// A script's click() can trigger a browser-generated change event on a checkbox.
+confirmDelete.addEventListener("click", (event) => {
+  if (!event.isTrusted) event.preventDefault();
+});
+confirmDelete.addEventListener("change", (event) => {
+  deletionAcknowledged = event.isTrusted && !confirmDelete.disabled && confirmDelete.checked;
+  confirmDelete.checked = deletionAcknowledged;
+  updateTimer();
+});
 approve.addEventListener("click", (event) => void decide(event, "approve"));
 reject.addEventListener("click", (event) => void decide(event, "reject"));
 setInterval(updateTimer, 1000);

@@ -58,6 +58,24 @@ describe("wire frames", () => {
     }
   });
 
+  test("permanent deletion accepts neither an approval nor an arbitrary folder or query", () => {
+    const base = { type: "request" as const, requestId: crypto.randomUUID(), clientId: "agent", accountIds: ["acct"] };
+    const operationId = crypto.randomUUID();
+    const remove: ServerFrame = { ...base, method: "delete.request", params: { operationId, refs: [nonce()] } };
+    const empty: ServerFrame = { ...base, method: "emptyTrash.request", params: { operationId, accountId: "acct" } };
+    for (const valid of [remove, empty]) {
+      expect(serverFrameSchema.parse(valid)).toEqual(valid);
+      for (const extra of [{ approve: true }, { confirm: true }, { folderId: "inbox" }, { query: "*" }]) {
+        expect(serverFrameSchema.safeParse({ ...valid, params: { ...valid.params, ...extra } }).success).toBe(false);
+      }
+    }
+    for (const refs of [[], Array(21).fill(nonce()), ["not-a-reference"]]) {
+      expect(serverFrameSchema.safeParse({ ...remove, params: { operationId, refs } }).success).toBe(false);
+    }
+    expect(serverFrameSchema.safeParse({ ...empty, params: { operationId } }).success).toBe(false);
+    expect(serverFrameSchema.safeParse({ ...remove, method: "review.decide" }).success).toBe(false);
+  });
+
   test("bounds software versions and allows release, ESR, beta and nightly strings", () => {
     for (const value of ["153.0", "140.4.0esr", "162.0b2", "162.0a1", "1.0.0-beta.1"]) {
       expect(clientFrameSchema.safeParse({ ...hello, thunderbirdVersion: value }).success).toBe(true);

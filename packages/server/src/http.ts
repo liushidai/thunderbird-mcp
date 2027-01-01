@@ -1,27 +1,71 @@
 import { authorized, isExtensionOrigin, OriginPin } from "./auth";
-import { Bridge, type BridgeTiming, type SocketData } from "./bridge/connection";
+import { Access } from "./access";
+import { BridgeConnection, type Bridge, type BridgeTiming, type SocketData } from "./bridge/connection";
 import { createHandler } from "./mcp/register";
 import { serverConfigSchema, type Config } from "./config";
-import { MAX_FRAME_BYTES } from "@thunder-mcp/protocol";
-import { join } from "node:path";
-import { configDir } from "./config";
+import { MAX_FRAME_BYTES, changesAccess, MailError } from "@thunder-mcp/protocol";
+import { dirname, join } from "node:path";
 
 interface Options extends Config {
+  configFile?: string;
   downloadDir?: string;
   pinFile?: string;
   timing?: BridgeTiming;
 }
 
 export function startServer(options: Options) {
-  const { token, pairingKey, port, clients = [], accountIds = null, allowChanges = true } = options;
-  if (!serverConfigSchema.safeParse({ token, pairingKey, port, clients, accountIds, allowChanges }).success) {
-    throw new Error("无效的端口或本地凭据。");
+  const { configFile, pinFile, timing, downloadDir, ...raw } = options;
+  const config = serverConfigSchema.safeParse(raw);
+  if (!config.success) throw new Error("无效的端口或本地凭据。");
+  const { pairingKey, port } = config.data;
+  const downloads = downloadDir ?? (configFile ? join(dirname(configFile), "downloads") : "");
+  const access = new Access(config.data, configFile);
+  const closing = new Set<Promise<void>>();
+  let handlers = new Map<string, ReturnType<typeof createHandler>>();
+  function retire() {
+    const previous = handlers;
+    handlers = new Map();
+    for (const handler of previous.values()) {
+      const task = Promise.resolve().then(() => handler.close()).catch(() => {});
+      closing.add(task);
+      void task.finally(() => closing.delete(task));
+    }
   }
-  const bridge = new Bridge(pairingKey, new OriginPin(options.pinFile), options.timing);
-  const handlers = [{ token, clientId: "default", accountIds, allowChanges }, ...clients].map(
-    ({ token, clientId, accountIds, allowChanges }) =>
-      ({ token, handler: createHandler(bridge, { clientId, accountIds }, allowChanges === true,
-        options.downloadDir ?? join(configDir(), "downloads")) }));
+  const bridge = new BridgeConnection(pairingKey, new OriginPin(pinFile), timing, command => {
+    const result = access.execute(command);
+    if (result.ok && changesAccess(command)) retire();
+    return result;
+  });
+
+  async function mcp(request: Request) {
+    if (!access.enabled) return new Response(null, { status: 403 });
+    const client = access.clients.find(entry => authorized(request, entry.token));
+    if (!client) return new Response(null, { status: 401, headers: { "WWW-Authenticate": "Bearer" } });
+
+    // A request can outlive its token while the SDK reads a body or streams
+    // attachment chunks. Old handlers must never use the replacement gateway.
+    const generation = handlers;
+    const { clientId, accountIds, allowChanges } = client;
+    let handler = generation.get(clientId);
+    if (!handler) {
+      const view: Bridge = {
+        status: () => bridge.status(),
+        request(message, signal) {
+          if (generation !== handlers || (!downloads && message.method === "attachments.chunk")) {
+            throw new MailError("FORBIDDEN");
+          }
+          return bridge.request(message, signal);
+        },
+      };
+      handler = createHandler(view, { clientId, accountIds }, allowChanges === true, downloads);
+      generation.set(clientId, handler);
+    }
+    const response = await handler.fetch(request);
+    if (generation === handlers) return response;
+    void response.body?.cancel().catch(() => {});
+    return new Response(null, { status: 403 });
+  }
+
   const server = Bun.serve<SocketData>({
     hostname: "127.0.0.1",
     port,
@@ -36,12 +80,8 @@ export function startServer(options: Options) {
       const origin = request.headers.get("origin");
       if (url.pathname === "/mcp") {
         if (origin !== null) return new Response(null, { status: 403 });
-        const matched = handlers.find((client) => authorized(request, client.token));
-        if (!matched) {
-          return new Response(null, { status: 401, headers: { "WWW-Authenticate": "Bearer" } });
-        }
         listener.timeout(request, 60);
-        return matched.handler.fetch(request);
+        return mcp(request);
       }
       if (url.pathname === "/bridge") {
         if (!isExtensionOrigin(origin)) return new Response(null, { status: 403 });
@@ -63,7 +103,8 @@ export function startServer(options: Options) {
     status: () => bridge.status(),
     async stop() {
       await server.stop(true);
-      await Promise.all(handlers.map(({ handler }) => handler.close()));
+      retire();
+      await Promise.all(closing);
     },
   };
 }

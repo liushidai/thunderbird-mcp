@@ -5,6 +5,7 @@ import { physical, queryOptions, readBody, snapshot, summary, type Search } from
 import { Handles, resolveRef, type Reference } from "./refs";
 import { operations } from "../operations/manager";
 import { prepareTrash } from "./trash";
+import { prepareDelete, prepareEmptyTrash } from "./delete";
 import { prepareChange, listTags } from "./changes";
 import { AttachmentReader } from "./attachments";
 import { createComposer } from "./compose";
@@ -134,6 +135,10 @@ export function createMailSession(api: MailAPI = messenger) {
           return operations.get(request, request.params.operationId);
         case "trash.request":
           return operations.request(request, () => prepareTrash(api, refs, request), session.signal, signal);
+        case "delete.request":
+          return operations.request(request, () => prepareDelete(api, refs, request, session.signal), session.signal, signal);
+        case "emptyTrash.request":
+          return operations.request(request, () => prepareEmptyTrash(api, request, session.signal, signal), session.signal, signal);
         case "accounts.list": {
           const accounts = await listAccounts(api, request);
           check();

@@ -24,10 +24,72 @@
         </div>
         <p id="detail">正在检查 Thunderbird 扩展设置。</p>
         <div id="actions" hidden>
-          <code id="endpoint"></code>
+          <div id="access-panel" hidden>
+            <div class="row">
+              <h2>MCP 接入</h2>
+              <button id="toggle-access" class="quiet" type="button" disabled>暂停接入</button>
+            </div>
+            <div class="row endpoint">
+              <code id="endpoint"></code>
+              <button class="quiet" id="copy-url" type="button">复制地址</button>
+            </div>
+            <p id="access-state" class="note">正在读取接入设置…</p>
+            <fieldset id="access-controls" disabled>
+              <div class="row client-row">
+                <label for="client-list">客户端</label>
+                <select id="client-list" aria-label="选择客户端"></select>
+                <button class="quiet" id="new-client" type="button">新增客户端</button>
+              </div>
+              <div id="selected-client">
+                <div class="row">
+                  <p id="client-summary"></p>
+                  <div class="actions">
+                    <button class="link" id="edit-client" type="button">编辑权限</button>
+                    <button class="link danger" id="remove-client" type="button">移除客户端</button>
+                  </div>
+                </div>
+                <div class="actions tokens">
+                  <button type="button" id="copy-token">复制令牌</button>
+                  <button type="button" class="quiet" id="copy-bearer">复制 Bearer 值</button>
+                  <button type="button" class="link danger" id="rotate-token">重置令牌</button>
+                </div>
+                <p class="note">持有令牌的应用可访问获准的邮件和附件。请只粘贴到可信客户端的凭据栏，留意剪贴板历史与同步。</p>
+                <details id="connection-setup">
+                  <summary>添加到 MCP 客户端</summary>
+                  <p class="note">在客户端添加 Streamable HTTP 服务，粘贴上方地址。令牌栏使用原始令牌，Authorization 请求头使用 Bearer 值。</p>
+                  <label for="setup-format">接入命令或配置模板</label>
+                  <select id="setup-format">
+                    <option value="generic">通用 JSON（mcpServers）</option>
+                    <option value="codex">Codex CLI</option>
+                    <option value="opencode">OpenCode CLI</option>
+                    <option value="dsh">DeepSeek Harness</option>
+                    <option value="vscode">VS Code（Copilot Global）</option>
+                    <option value="cursor">Cursor</option>
+                  </select>
+                  <p class="note" id="setup-hint"></p>
+                  <pre id="setup-preview" tabindex="0"></pre>
+                  <button type="button" class="quiet" id="copy-setup">复制接入配置</button>
+                </details>
+              </div>
+              <div id="client-editor" hidden>
+                <label for="client-id">客户端名称</label>
+                <input type="text" id="client-id" autocomplete="off" maxlength="64" placeholder="例如 work，限英文、数字、下划线和短横线" />
+                <label class="consent"><input type="checkbox" id="scope-all" />全部账户（含未来新增的账户）</label>
+                <div id="account-list"></div>
+                <label class="consent"><input type="checkbox" id="client-writes" />允许修改</label>
+                <p class="note">未选择账户时，客户端无法读取邮件。只读允许下载附件。允许修改后，客户端可请求已授权的操作，包括发送邮件。关闭确认的删除操作将直接执行。</p>
+                <div class="actions">
+                  <button type="button" id="save-client">保存</button>
+                  <button type="button" class="quiet" id="cancel-client">取消</button>
+                </div>
+              </div>
+            </fieldset>
+            <p id="access-message" role="status" aria-live="polite"></p>
+            <button type="button" class="quiet" id="reload-access" hidden>重新加载接入设置</button>
+          </div>
           <div class="permission">
             <h2>可选权限</h2>
-            <p class="note">开启权限后，客户端可提交操作申请。每批操作仍需你在 Thunderbird 中确认。</p>
+            <p class="note">只为需要的操作开启权限。删除操作默认需要确认，可在下方单独设置。</p>
             <div class="row grant">
               <div><b>移动、归档、移入垃圾箱</b><p id="move-status">正在检查权限…</p></div>
               <button id="toggle-move" type="button" disabled>开启移动</button>
@@ -45,8 +107,14 @@
               <button id="toggle-send" type="button" disabled>开启发送</button>
             </div>
             <p class="note">起草与发送分别授权。每次发送前请在确认页面核对邮件和收件人。关闭起草会同时关闭发送。</p>
+            <div class="row grant irreversible">
+              <div><b>永久删除、清空垃圾箱</b><p id="delete-status">正在检查权限…</p></div>
+              <button id="toggle-delete" type="button" disabled>开启永久删除</button>
+            </div>
+            <p class="note">永久删除无法撤销。仅需将邮件移入垃圾箱时，开启移动权限即可。</p>
             <button id="review" type="button">查看待确认操作</button>
           </div>
+          <div id="confirmations"></div>
           <div class="row">
             <button id="reconnect" type="button">重新连接</button>
             <button id="disconnect" type="button">解除配对</button>
@@ -54,6 +122,9 @@
           <p class="note">解除配对会断开连接、删除已保存的配对密钥并撤销可选权限。已下载的附件仍保留在本机。</p>
         </div>
         <form id="settings" autocomplete="off" hidden>
+          <button type="button" id="import-pairing" class="quiet">导入配对信息</button>
+          <input type="file" id="pairing-file" accept=".json" hidden />
+          <p class="note">选择本机 Thunder MCP 的 config.json。只填入端口与配对密钥，也可以在下方手动输入。Windows 默认目录为 %LOCALAPPDATA%\ThunderMCP。</p>
           <label for="port">本机服务端口</label>
           <div class="address">
             <span>127.0.0.1</span>
@@ -72,7 +143,7 @@
         </form>
         <p id="error" role="alert" hidden></p>
       </section>
-      <footer>默认只读。扩展没有永久删除邮件的权限。</footer>
+      <footer>初次配对仅允许读取和下载。关闭删除确认会让有修改权限的客户端直接执行对应操作。</footer>
     </main>
   </body>
 </html>

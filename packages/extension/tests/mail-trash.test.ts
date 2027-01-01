@@ -133,6 +133,17 @@ test("reject duplicate ids, mixed folders, out-of-scope accounts and messages al
   expect(calls).toBeEmpty();
 });
 
+test("restoring review during the last header lookup prevents a native move to Trash", async () => {
+  const f = fixture();
+  const plan = await f.plan(f.add(1));
+  let stopped = false;
+  const get = f.api.messages.get;
+  f.api.messages.get = async id => { stopped = true; return get(id); };
+  expect(await plan.run(0, () => stopped)).toBe("not_attempted");
+  expect(stopped).toBe(true);
+  expect(f.calls).toBeEmpty();
+});
+
 test("reject missing permissions, non-removable sources and unavailable or ambiguous trash", async () => {
   const { add, plan, access, folders, calls } = fixture();
   const ref = add(1);

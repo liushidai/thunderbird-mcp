@@ -68,13 +68,13 @@ export async function prepareMove(
       await recheck();
       await batch.validate();
     },
-    async run(index) {
+    async run(index, stopped) {
       let header: Header;
       try {
         await recheck();
         header = await batch.current(index);
         await requireMove(api);
-        if (!refs.get(scope, keys[index]!)) return "not_attempted";
+        if (stopped?.() || !refs.get(scope, keys[index]!)) return "not_attempted";
       } catch {
         return "not_attempted";
       }

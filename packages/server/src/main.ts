@@ -3,8 +3,10 @@ import { configDir, loadConfig } from "./config";
 import { startServer } from "./http";
 
 try {
-  const config = loadConfig();
-  const server = startServer({ ...config, pinFile: join(configDir(), "extension.origin") });
+  const dir = configDir();
+  const server = startServer({
+    ...loadConfig(dir), configFile: join(dir, "config.json"), pinFile: join(dir, "extension.origin"),
+  });
   console.log("Thunder MCP 已启动 http://127.0.0.1:" + server.port + "/mcp");
   const stop = async () => {
     await server.stop();

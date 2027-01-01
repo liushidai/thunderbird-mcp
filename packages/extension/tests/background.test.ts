@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { runInNewContext } from "node:vm";
 import { join } from "node:path";
-import { makeProof, nonce } from "@thunder-mcp/protocol";
-import type { SettingsAction, SettingsStatus } from "../src/settings";
+import { makeProof, nonce, type AdminResult } from "@thunder-mcp/protocol";
+import type { AccessAction, SettingsAction, SettingsStatus } from "../src/settings";
 import type { ReviewAction, ReviewItem } from "../src/review";
 import manifest from "../manifest.json";
 
@@ -38,6 +38,7 @@ test("only the settings page can pair, invalid server proofs disclose nothing, d
   const storage: Record<string, unknown> = { pairing: oldReadOnly };
   type Sender = typeof sender & { frameId?: number };
   let receive!: {
+    (action: AccessAction, from: Sender): Promise<AdminResult> | undefined;
     (action: SettingsAction, from: Sender): Promise<SettingsStatus> | undefined;
     (action: ReviewAction, from: Sender): Promise<ReviewItem[] | { submitted: boolean }> | undefined;
   };
@@ -93,6 +94,16 @@ test("only the settings page can pair, invalid server proofs disclose nothing, d
     expect((await status()).needsNewConsent).toBe(false);
     expect(storage.pairing).toEqual(pairing);
     for (const permission of manifest.optional_permissions) grants.add(permission);
+    const automatic = { type: "confirmation", kind: "delete", required: false } as const;
+    expect(receive(automatic, { ...sender, url: "moz-extension://test/review/index.html" })).toBeUndefined();
+    expect(receive(automatic, { ...sender, frameId: 1 })).toBeUndefined();
+    expect((await status()).confirmations).toEqual({ trash: true, delete: true, emptyTrash: true });
+    expect((await receive(automatic, sender)!).confirmations.delete).toBe(false);
+    grants.delete("messagesDelete");
+    onRemoved({ permissions: ["messagesDelete"] });
+    expect((await status()).confirmations.delete).toBe(true);
+    await expect(receive(automatic, sender)!).rejects.toThrow();
+    await receive({ ...automatic, kind: "trash" }, sender);
     grants.delete("compose.save");
     onRemoved({ permissions: ["compose.save"] });
     await Bun.sleep(0);
@@ -142,11 +153,30 @@ test("only the settings page can pair, invalid server proofs disclose nothing, d
       type: "result", requestId, method: "accounts.list",
       result: { accounts: [{ id: "a", name: "Allowed", type: "imap" }] },
     });
+    const revision = crypto.randomUUID();
+    const token = nonce();
+    const access: AccessAction = { type: "access", command: { action: "token", clientId: "default", revision } };
+    for (const other of [review, { ...sender, id: "other" }, { ...sender, frameId: 1 },
+      { ...sender, url: sender.url + "?token" }]) {
+      expect(receive(access, other)).toBeUndefined();
+    }
+    const request = receive(access, sender);
+    await Bun.sleep(0);
+    const frame = JSON.parse(second.sent[3]!);
+    expect(frame).toMatchObject({ type: "admin", command: access.command });
+    const result: AdminResult = { ok: true, revision, enabled: true, token,
+      clients: [{ clientId: "default", allowChanges: true, accountCount: null }] };
+    await second.onmessage({ data: JSON.stringify({ type: "adminResult", requestId: frame.requestId, result }) });
+    expect(await request).toEqual(result);
+    expect(JSON.stringify(await status())).not.toContain(token);
+    expect(JSON.stringify(storage)).not.toContain(token);
+    expect(JSON.stringify(second.sent)).not.toContain(token);
   } finally {
     await receive({ type: "disconnect" }, sender);
   }
   expect(sockets[1]!.readyState).toBe(3);
   expect((await status()).paired).toBe(false);
   expect(storage.pairing).toBeUndefined();
+  expect(storage.deletionConfirmations).toBeUndefined();
   expect(grants.size).toBe(0);
 });

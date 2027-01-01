@@ -1,8 +1,10 @@
 import { z } from "zod";
 import { mailErrorSchema, mailRequestSchema, mailResponseSchema } from "./mail";
+import { adminCommandSchema, adminResultSchema } from "./admin";
 export * from "./mail";
+export * from "./admin";
 
-export const PROTOCOL_VERSION = 5;
+export const PROTOCOL_VERSION = 6;
 export const DEFAULT_PORT = 38173;
 
 const hex32 = z.string().regex(/^[0-9a-f]{64}$/);
@@ -26,6 +28,7 @@ export const clientFrameSchema = z.union([
   helloSchema,
   z.strictObject({ type: z.literal("authenticate"), proof: hex32 }),
   z.strictObject({ type: z.literal("pong") }),
+  z.strictObject({ type: z.literal("admin"), requestId: z.uuid(), command: adminCommandSchema }),
   mailResponseSchema,
   z.strictObject({ type: z.literal("error"), requestId: z.uuid(), code: mailErrorSchema }),
 ]);
@@ -35,6 +38,7 @@ export const serverFrameSchema = z.union([
   z.strictObject({ type: z.literal("cancel"), requestId: z.uuid() }),
   z.strictObject({ type: z.literal("challenge"), serverNonce: hex32, proof: hex32 }),
   z.strictObject({ type: z.literal("ready") }),
+  z.strictObject({ type: z.literal("adminResult"), requestId: z.uuid(), result: adminResultSchema }),
   z.strictObject({ type: z.literal("ping") }),
 ]);
 

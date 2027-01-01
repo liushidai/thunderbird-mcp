@@ -1,4 +1,4 @@
-# Thunder MCP 1.0 架构
+# Thunder MCP 1.1 架构
 
 **简体中文** | [English](architecture.en.md)
 
@@ -10,26 +10,29 @@
 
 ```mermaid
 flowchart TB
-  A["Codex 等 MCP 客户端"] -->|Streamable HTTP| M
+  A["本机 MCP 客户端"] -->|Streamable HTTP| M
   subgraph S["Bun.serve · 127.0.0.1"]
     M["/mcp · Bearer 令牌"] --> P["工具注册与账户范围"]
     P --> G["请求关联、超时与取消"]
     G --> W["/bridge · 已配对连接"]
     P --> D["下载文件"]
+    W <--> X["接入开关、客户端与令牌管理"]
   end
   subgraph T["Thunderbird"]
     B["扩展后台"] <--> W
+    O["本机扩展设置"] <--> B
     B --> R["只读查询与短期引用"]
     B --> J["待确认操作和结果记录"]
     J --> U["本机审阅页"]
     U -->|本人批准| E["核对清单和权限"]
+    J -->|已关闭确认的删除操作| E
     E --> F["MailExtension API"]
     R --> F
     E --> J
   end
 ```
 
-采用 [MCP SDK 的 HTTP 处理器](https://ts.sdk.modelcontextprotocol.io/v2/serving/web-standard.html) 和 [Bun WebSocket](https://bun.com/docs/runtime/http/websockets)。多个客户端共用一条扩展连接。每个 HTTP 请求独立创建工具实例，扩展连接在工厂外共享。服务离线时 URL 不会自动拉起进程。扩展离线时服务仍可响应初始化、列出工具和 `mail_status`。
+采用 [MCP SDK 的 HTTP 处理器](https://ts.sdk.modelcontextprotocol.io/v2/serving/web-standard.html) 和 [Bun WebSocket](https://bun.com/docs/runtime/http/websockets)。每个客户端使用自己的令牌和账户范围，所有客户端共用一条扩展连接。服务离线时 URL 不会自动拉起进程。启用 MCP 接入后，即使扩展离线，服务仍可响应初始化、列出工具和 `mail_status`。Codex、OpenCode、DeepSeek Harness、VS Code 和 Cursor 的接入示例见[使用指南](../README.md#连接-mcp-客户端)。
 
 ## 源码位置
 
@@ -38,6 +41,7 @@ packages/
 ├── server/src/
 │   ├── main.ts                 进程生命周期
 │   ├── config.ts               私有配置和凭据校验
+│   ├── access.ts               本机接入开关、客户端、权限与令牌管理
 │   ├── http.ts                 唯一监听器、路径与身份分发
 │   ├── auth.ts                 令牌校验及扩展来源绑定
 │   ├── bridge/                 连接、握手、心跳和请求关联
@@ -47,13 +51,15 @@ packages/
 │   ├── manifest.json           Manifest V2 持久后台及可选权限
 │   ├── src/
 │   │   ├── background.ts       配对恢复及本地界面消息
+│   │   ├── confirmation.ts     三项删除操作的本地确认设置
 │   │   ├── bridge/             WebSocket 客户端和请求分发
-│   │   ├── mail/               账户、查询、短期引用、附件、移动与撰写
+│   │   ├── mail/               账户、查询、短期引用、附件、移动、删除与撰写
 │   │   ├── operations/         待确认清单、串行执行、去重与收据
 │   │   └── ui/                 设置页和本机审阅页
 │   └── tests/                  扩展隔离测试
 └── protocol/src/
     ├── index.ts                版本、帧格式、身份验证
+    ├── admin.ts                仅供已配对扩展使用的接入管理消息
     └── mail.ts                 Zod 命令、结果和错误类型
 scripts/                        配置初始化、扩展打包、Windows 分发
 tests/
@@ -71,9 +77,21 @@ tests/
 - 扩展使用独立密钥。握手中的 HMAC-SHA256 证明绑定随机数、角色、扩展和协议版本以及 Thunderbird 版本。首次通过验证后记录扩展来源。其他配置文件无法替换已连接的扩展。
 - `clientId` 与 `accountIds` 由服务依据令牌注入，不接受客户端自行声明。主令牌可按配置限制账户。附加客户端默认隐藏修改工具。共享一个令牌的会话会拥有相同的客户端身份。
 - 配对密钥和服务凭据保存在用户私有目录。扩展通过 `storage.local` 保存配对设置和限时操作记录。日志不记录邮件和凭据。正文和预览只在内存中短期处理，显式下载、保存的草稿和实际邮件由各自的存储位置保留。
-- 扩展必需 `accountsRead`、`messagesRead`、本地存储及回环连接。可选权限分别为 `messagesMove`、`messagesUpdate`、`compose` 与 `compose.save`、`compose.send`。用户授权不会让客户端跳过逐次确认。
+- 扩展必需 `accountsRead`、`messagesRead`、本地存储及回环连接。可选权限包括移动邮件（`messagesMove`）、标记和标签（`messagesUpdate`）、永久删除和清空垃圾箱（`messagesDelete`）、草稿（`compose` 与 `compose.save`）和发送（`compose.send`）。永久删除权限默认关闭，独立于移动权限。只有下文所述三项删除操作可以关闭逐批确认。
 
-### 协议 v5
+### 配对与接入管理
+
+首次配对时，可手动填写端口和配对密钥，或在扩展设置中选择本机服务的 `config.json`。导入只使用 `port` 和 `pairingKey` 填表，不改写文件。用户阅读共享说明并同意后，扩展才保存配对信息并发起连接。
+
+`/mcp` 只向持有有效 Bearer 令牌的客户端提供工具。授权管理由扩展设置页发起，经过扩展后台和已验证的 `/bridge` 连接，使用独立的 `admin` 和 `adminResult` 帧。MCP 客户端没有相应管理工具。暂停接入后 `/mcp` 返回 HTTP 403，管理员仍可通过配对连接恢复接入。
+
+管理员可管理 `default` 和最多 32 个附加客户端的独立令牌、账户范围和“允许修改”权限。附加客户端默认只读，可单独移除。设置页可复制地址、令牌或 Bearer 值，配置模板只含占位符或变量引用，不会修改第三方配置。
+
+管理写入使用版本号避免旧页面覆盖新设置。服务核对磁盘内容，通过临时文件替换配置，成功后立即切换访问权限。服务停止使用旧请求处理器，扩展重建邮件会话。旧引用、游标、草稿发送资格和待审清单随之失效。读取设置或复制凭据不会重置会话。
+
+### 桥接协议 v6
+
+本机服务和扩展需同步升级。v6 增加 `delete.request` 和 `emptyTrash.request` 两条命令，扩展与服务共用回执格式。桥接协议版本与 MCP 客户端使用的 Streamable HTTP 传输相互独立。
 
 ```mermaid
 sequenceDiagram
@@ -99,10 +117,29 @@ sequenceDiagram
 
 1. 搜索只查指定账户的真实文件夹。原生列表以单次可用游标分页。最多保留 32 条游标和 1000 个短期引用，5 分钟过期，连接关闭即清理。读取前后都核对邮件快照。HTML 借助 Thunderbird 自带工具转为文本。
 2. 附件按 512 KiB 分块传输，单文件最大 20 MiB。服务核验偏移、大小、名称和范围，使用随机文件名前缀及排他创建，禁止任意路径。只在收到完整内容后写文件。
-3. 改动申请先固定内容，以客户端身份、账户授权和操作编号去重。操作记录仅保存摘要及逐项状态。扩展同时最多持有 8 个待处理清单，重叠目标不能重复申请。确认页只接受可信本地用户交互。
-4. 确认前断线、超时或拒绝均不执行。确认后全批预检，逐项执行并记录。写入开始前先将该项标为未知，遇错停止。重启后不恢复未确认的清单，也不重试结果不明的写入。
+3. 改动申请先固定内容，以客户端身份、账户授权和操作编号去重。操作记录保留摘要及回执，不保存邮件内容。扩展同时最多持有 8 个待处理清单，重叠目标不能重复申请。确认页只接受可信本地用户交互。
+4. 需要确认的请求在批准前断线、超时或被拒绝均不执行。所有请求在写入前都要全批预检，按执行项记录结果。清空垃圾箱时整批算作一项。写入开始前先将该项标为未知，遇错停止。重启后不恢复未确认的清单，也不重试结果不明的写入。
 5. [Thunderbird 消息 API](https://webextension-api.thunderbird.net/en/mv2/messages.html) 的邮件 ID 在移动或重启后会失效。移动时可能只产生副本，扩展核对移动事件、源和目标位置，区分完成、仅复制和未知。
 6. [撰写接口](https://webextension-api.thunderbird.net/en/mv2/compose.html) 创建纯文本草稿和原生回复。发送只接受同客户端、同一连接、仍打开且未变动的草稿。保存的验证信息在 30 分钟后失效，最多 32 项。发送前核对身份、收件人、正文及附件，发送边界再次验证并消费一次性记录。带有附件、特殊收件人、加密设置或用户修改的草稿需自行核对，手动发送。
+
+### 删除操作确认
+
+移入垃圾箱、永久删除和清空垃圾箱各有独立的确认设置，默认逐批审阅。只有用户能在本机扩展设置中阅读警告、勾选风险提示并关闭对应确认。该设置适用于所有获授权的客户端，保存在 `storage.local`。已有待审请求仍需人工决定。新请求可跳过审阅，直接进入 `running` 状态，继续执行权限、范围、重复请求和快照检查。其他修改及发送始终需要审阅。
+
+执行队列在每一项开始前检查确认设置。恢复确认会阻止该类后续自动执行，已发出的操作无法撤回。撤销 `messagesMove` 会恢复移入垃圾箱的确认，撤销 `messagesDelete` 会恢复永久删除和清空垃圾箱的确认。解除配对后全部恢复默认值。
+
+### 永久删除的范围和回执
+
+`mail_trash_request` 只申请移动邮件。下面两个工具都需要独立授权 `messagesDelete`。启用确认且有邮件待删除时，本机审阅页会显示账户、文件夹和邮件数量。用户可以直接拒绝，批准前必须勾选不可撤销的风险提示并确认。MCP 客户端无法代为勾选或批准。
+
+| MCP 工具 | 请求范围 | 回执 |
+|---|---|---|
+| `mail_delete_permanently_request` | `operationId` 和 `refs` 指定同一真实文件夹中的 1 到 20 封邮件。可从收件箱等文件夹直接跳过垃圾箱删除，也可删除垃圾箱里的邮件 | `kind` 为 `delete`，逐封返回结果，成功为 `deleted` |
+| `mail_empty_trash_request` | `operationId` 和 `accountId` 指定一次账户级申请。扩展定位该账户唯一的真实垃圾箱，固定申请时的直属邮件清单，排除子文件夹和后到邮件 | `kind` 为 `emptyTrash`，`total` 为快照中的邮件数，`results` 只含一个整批结果。全部成功时为 `["deleted"]` |
+
+清空时审阅页最多展示前 20 封，实际操作覆盖全部 `total` 封。超过 50,000 封时整项拒绝并返回 `TOO_LARGE`，不截断清单。若没有直属邮件，则无需审批或写入，直接返回 `state: "completed"`、`total: 0` 和 `results: []`。
+
+清空前，扩展复查删除权限、文件夹和快照中的每封邮件。若其中一封已移走或无法核实，则中止整批操作。核验通过后只向 `messages.delete` 提交快照中的 ID。扩展要同时核实 API 调用成功、`messages.onDeleted` 事件覆盖全部目标，才会报告 `deleted`。调用后若证据不完整，结果为 `unknown`，不会自动重试。
 
 ## 验收范围
 

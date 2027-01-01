@@ -39,9 +39,18 @@ dd, li b, li small, #details { unicode-bidi: plaintext; }
 #compose dd { white-space: pre-wrap; }
 #subject { font-weight: 650; }
 #body { white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: plaintext; line-height: 1.8; }
-#send-confirmation { color: var(--danger); }
-#send-confirmation label { font-weight: 600; font-size: 15px; }
-#confirm-send { flex: none; width: 18px; height: 18px; margin: 3px 0 0; }
+#send-confirmation, #delete-confirmation { color: var(--danger); }
+.consent { font-weight: 600; font-size: 15px; }
+.consent input { flex: none; width: 18px; height: 18px; margin: 3px 0 0; }
+#delete-warning {
+  color: var(--danger);
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  border-inline-start: 4px solid;
+  border-radius: 6px;
+  padding: 12px 16px;
+  margin-top: 18px;
+  font-weight: 600;
+}
 ol { margin: 20px 0; padding: 0; list-style: none; counter-reset: item; }
 li { counter-increment: item; border-top: 1px solid var(--line); padding: 12px 0 12px 3em; position: relative; }
 li:last-child { border-bottom: 1px solid var(--line); }

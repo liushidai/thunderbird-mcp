@@ -82,7 +82,9 @@ try {
         const status = parseMcpResponse(await res.text()).result.structuredContent;
         assert.equal(status.serverVersion, version);
         assert.equal(status.connected, false);
-        assert.equal(status.capabilities.length, 17);
+        assert.equal(status.capabilities.length, 19);
+        assert(status.capabilities.includes("mail_delete_permanently_request"));
+        assert(status.capabilities.includes("mail_empty_trash_request"));
         break;
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code !== "ConnectionRefused" &&

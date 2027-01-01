@@ -2,6 +2,15 @@
 
 [简体中文](CHANGELOG.md) | **English**
 
+## 1.1.0
+
+- Added `mail_delete_permanently_request` and `mail_empty_trash_request`, bringing the total to 19 MCP tools. The bridge now uses protocol v6. Upgrade the local server and Thunderbird extension together.
+- The extension can import pairing details from the local `config.json` and manage MCP access, individual tokens, account scopes and write permissions. New clients start with read-only access. Saved access changes take effect immediately and reset the mail session.
+- Added controls to copy the address, token, Bearer value and connection templates. Examples cover Codex, OpenCode, DeepSeek Harness, VS Code, Cursor and generic JSON. Templates omit actual tokens.
+- Both new tools require the separate optional `messagesDelete` permission, disabled by default. Moving messages to Trash, permanently deleting messages and emptying Trash each require confirmation by default. Users can disable each confirmation separately after acknowledging the risk in the extension. New requests for that action from any authorized client then run directly. Revoking the corresponding permission or unpairing restores confirmation. Other changes and sending still require approval.
+- Permanent deletion supports 1 to 20 messages in one folder, including messages already in Trash. It bypasses Trash for other folders. Emptying Trash covers only messages directly in the account’s Trash folder at request time. It excludes subfolders and later arrivals. Requests for more than 50,000 messages are rejected in full.
+- Permanent deletion returns a result for each selected message. Emptying Trash returns the snapshot count and a single aggregate result. An empty snapshot completes immediately.
+
 ## 1.0.1
 
 - Added a GitHub Actions workflow that publishes releases from version tags. The build applies the tag version to the server, extension and source archive.
@@ -26,7 +35,7 @@
 ## 0.3.0
 
 - Added requests to move a fixed list of messages to Trash. Added local review, expiration, duplicate detection, operation history and verification for each message.
-- Kept read-only access by default. The extension has no permanent deletion tool.
+- Kept read-only access by default. This release had no permanent deletion tool.
 
 ## 0.2.0
 

@@ -1,9 +1,11 @@
 import type { BridgeState } from "./bridge/client";
+import type { AdminCommand } from "@thunder-mcp/protocol";
+import type { ConfirmationAction, ConfirmationPolicy } from "./confirmation";
 
 export const CONSENT_VERSION = 4;
 export const DRAFT_PERMISSIONS = ["compose", "compose.save"] as const;
 export const OPTIONAL_PERMISSIONS = [
-  "messagesMove", "messagesUpdate", ...DRAFT_PERMISSIONS, "compose.send",
+  "messagesMove", "messagesUpdate", ...DRAFT_PERMISSIONS, "compose.send", "messagesDelete",
 ] as const;
 export type OptionalPermission = (typeof OPTIONAL_PERMISSIONS)[number];
 
@@ -14,7 +16,13 @@ export interface Pairing {
   consentVersion: typeof CONSENT_VERSION;
 }
 
+export interface AccessAction {
+  type: "access";
+  command: AdminCommand;
+}
+
 export type SettingsAction =
+  | ConfirmationAction
   | { type: "status" | "reconnect" | "disconnect" }
   | { type: "pair"; pairing: Pairing };
 
@@ -23,4 +31,6 @@ export interface SettingsStatus {
   paired: boolean;
   needsNewConsent: boolean;
   state: BridgeState;
+  confirmations: ConfirmationPolicy;
+  accessRevision?: string;
 }

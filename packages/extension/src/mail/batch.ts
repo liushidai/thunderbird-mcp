@@ -1,8 +1,16 @@
 import { MailError, type ClientScope } from "@thunder-mcp/protocol";
 import { requireFolder } from "./accounts";
-import type { MailAPI } from "./api";
+import type { Header, MailAPI } from "./api";
 import { clip, snapshot } from "./messages";
 import { Handles, resolveRef, type Reference } from "./refs";
+
+export function messageLock(accountId: string, folderId: string, id: number) {
+  return JSON.stringify([accountId, folderId, id]);
+}
+
+export function previewMessage(header: Header) {
+  return { author: clip(header.author), subject: clip(header.subject), date: header.date.toISOString() };
+}
 
 /** Resolve a fixed set once for review. Never run a fresh search on approval. */
 export async function prepareBatch(
@@ -15,7 +23,7 @@ export async function prepareBatch(
   if (selected.some((item) => item.accountId !== accountId || item.folderId !== folderId)) {
     throw new MailError("INVALID_ARGUMENT");
   }
-  const locks = selected.map(({ header }) => JSON.stringify([accountId, folderId, header.id]));
+  const locks = selected.map(({ header }) => messageLock(accountId, folderId, header.id));
   // Distinct references can represent the same message. Keep receipt indices unambiguous.
   if (new Set(locks).size !== locks.length) throw new MailError("INVALID_ARGUMENT");
 
@@ -25,9 +33,7 @@ export async function prepareBatch(
   const snapshots = selected.map(({ header }) => snapshot(header));
   const preview = {
     accountName: clip(account.name), folderName: source.path,
-    messages: selected.map(({ header }) => ({
-      author: clip(header.author), subject: clip(header.subject), date: header.date.toISOString(),
-    })),
+    messages: selected.map(({ header }) => previewMessage(header)),
   };
 
   async function current(index: number) {

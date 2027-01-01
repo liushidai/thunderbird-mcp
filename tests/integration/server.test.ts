@@ -79,11 +79,16 @@ test("MCP lifecycle, concurrent clients and live extension state", async () => {
   const list = await rpc(server, "tools/list");
   expect(list.result.tools.map((t: {name: string}) => t.name)).toEqual([
     "mail_status", "mail_list_accounts", "mail_list_folders", "mail_search", "mail_read",
-    "mail_trash_request", "mail_operation_status",
+    "mail_trash_request", "mail_delete_permanently_request", "mail_empty_trash_request", "mail_operation_status",
     "mail_move", "mail_archive", "mail_mark_read", "mail_tags", "mail_list_tags", "mail_download_attachment",
     "mail_list_identities", "mail_create_draft", "mail_reply", "mail_send",
   ]);
   expect(list.result.tools[0]).toMatchObject({ name: "mail_status", annotations: { readOnlyHint: true } });
+  for (const name of ["mail_delete_permanently_request", "mail_empty_trash_request"]) {
+    expect(list.result.tools).toContainEqual(expect.objectContaining({
+      name, annotations: expect.objectContaining({ readOnlyHint: false, destructiveHint: true }),
+    }));
+  }
   expect(await status(server)).toMatchObject({ connected: false, reason: "BRIDGE_OFFLINE" });
   const ext = client(server);
   await until(() => ext.state === "connected");
@@ -118,9 +123,20 @@ test("reject ambiguous client names and shared credentials; restricted tokens ca
   const res = await postMcp(server.port, scoped.token, { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} });
   const names = parseMcpResponse(await res.text()).result.tools.map((t: {name: string}) => t.name);
   expect(names).toContain("mail_read");
-  for (const tool of ["mail_send", "mail_move", "mail_create_draft", "mail_mark_read", "mail_tags", "mail_trash_request"]) {
+  for (const tool of ["mail_send", "mail_move", "mail_create_draft", "mail_mark_read", "mail_tags", "mail_trash_request",
+    "mail_delete_permanently_request", "mail_empty_trash_request"]) {
     expect(names).not.toContain(tool);
   }
+});
+
+test("emptying Trash requires an allowed account even for a write-enabled client", async () => {
+  const restricted = nonce();
+  const server = start({ clients: [{ clientId: "limited", accountIds: ["acct"], token: restricted, allowChanges: true }] });
+  const response = await postMcp(server.port, restricted, { jsonrpc: "2.0", id: 1, method: "tools/call",
+    params: { name: "mail_empty_trash_request", arguments: { operationId: crypto.randomUUID(), accountId: "other" } } });
+  const result = parseMcpResponse(await response.text()).result;
+  expect(result.isError).toBe(true);
+  expect(result.content[0].text).toContain("FORBIDDEN");
 });
 
 test("wrong pairing key cannot claim the connection, second profile cannot displace it", async () => {

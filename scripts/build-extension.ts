@@ -35,6 +35,7 @@ for (const name of ["index.html", "style.css"]) {
   files["options/" + name] = await readFile(join(root, "src/ui/options", name));
   files["review/" + name] = await readFile(join(root, "src/ui/review", name));
 }
+files["options/confirmation.css"] = await readFile(join(root, "src/ui/options/confirmation.css"));
 const xpi = zipSync(files, { level: 9, mtime: new Date(2000, 0, 1) });
 await mkdir(dist, { recursive: true });
 const path = join(dist, "thunder-mcp-" + version + ".xpi");

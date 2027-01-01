@@ -1,6 +1,7 @@
 import type { MailAPI } from "./mail";
 import type { ReviewAction, ReviewItem } from "./review";
-import type { OptionalPermission, SettingsAction, SettingsStatus } from "./settings";
+import type { AccessAction, OptionalPermission, SettingsAction, SettingsStatus } from "./settings";
+import type { AdminResult } from "@thunder-mcp/protocol";
 
 interface PermissionRequest {
   permissions: OptionalPermission[];
@@ -29,12 +30,13 @@ declare global {
       onMessage: {
         addListener(
           listener: (
-            message: SettingsAction | ReviewAction,
+            message: SettingsAction | ReviewAction | AccessAction,
             sender: { id?: string; url?: string; frameId?: number },
-          ) => Promise<SettingsStatus | ReviewItem[] | { submitted: boolean }> | undefined,
+          ) => Promise<SettingsStatus | ReviewItem[] | { submitted: boolean } | AdminResult> | undefined,
         ): void;
       };
       sendMessage(message: SettingsAction): Promise<SettingsStatus>;
+      sendMessage(message: AccessAction): Promise<AdminResult>;
       sendMessage(message: Extract<ReviewAction, { type: "review.list" }>): Promise<ReviewItem[]>;
       sendMessage(message: Extract<ReviewAction, { type: "review.decide" }>): Promise<{ submitted: boolean }>;
     };

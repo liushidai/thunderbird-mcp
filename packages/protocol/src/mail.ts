@@ -27,11 +27,14 @@ export const operationId = z.uuid();
 export const batchInput = z.strictObject({
   operationId, refs: z.array(refSchema).min(1).max(20),
 });
-const itemResult = z.enum(["not_attempted", "moved", "copied_only", "updated", "drafted", "sent", "failed", "unknown"]);
+export const MAX_TRASH_MESSAGES = 50_000;
+const itemResult = z.enum(["not_attempted", "moved", "copied_only", "deleted", "updated", "drafted", "sent", "failed", "unknown"]);
 export const receiptSchema = z.strictObject({
   operationId,
-  kind: z.enum(["trash", "move", "archive", "mark", "tags", "draft", "reply", "send"]),
+  kind: z.enum(["trash", "delete", "emptyTrash", "move", "archive", "mark", "tags", "draft", "reply", "send"]),
   state: z.enum(["pending", "running", "completed", "rejected", "expired", "failed", "partial", "unknown"]),
+  // Emptying Trash is a single native operation over a fixed set of messages.
+  total: z.int().min(0).max(MAX_TRASH_MESSAGES).optional(),
   results: z.array(itemResult).max(20),
 });
 export type ItemResult = z.infer<typeof itemResult>;
@@ -71,6 +74,8 @@ export const commands = {
     }),
   },
   "trash.request": { input: batchInput, output: receiptSchema },
+  "delete.request": { input: batchInput, output: receiptSchema },
+  "emptyTrash.request": { input: z.strictObject({ operationId, accountId: accountIdSchema }), output: receiptSchema },
   "operations.get": { input: z.strictObject({ operationId }), output: receiptSchema },
   "accounts.list": {
     input: z.strictObject({}),

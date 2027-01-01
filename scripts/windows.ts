@@ -55,7 +55,7 @@ async function run() {
   console.log("已安装 Thunder MCP " + version);
   console.log("1. 启动本地服务并保持窗口打开\n" + join(folder, names[0]!));
   console.log("2. 在 Thunderbird 中从文件安装扩展\n" + join(folder, xpi));
-  console.log("3. 用私有配置中的 pairingKey 在扩展设置页配对，token 仅供 MCP 客户端使用\n" + path);
+  console.log("3. 在扩展设置页选择“导入配对信息”，选择下方文件。连接后在“MCP 接入”中管理客户端和令牌。\n" + path);
 }
 
 try { await run(); } catch (err) {

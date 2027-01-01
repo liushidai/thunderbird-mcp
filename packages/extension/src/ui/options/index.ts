@@ -3,11 +3,14 @@ import {
   CONSENT_VERSION, DRAFT_PERMISSIONS, type OptionalPermission, type SettingsAction, type SettingsStatus,
 } from "../../settings";
 import { notifyReview } from "../../review";
+import { createAccessControls } from "./access";
+import { createConfirmationControls } from "./confirmation";
+import { readPairingFile } from "./templates";
 
 const descriptions: Record<BridgeState, [string, string]> = {
   disconnected: ["未配对", "启动本机 Thunder MCP 服务，输入安装时生成的扩展配对密钥。"],
   connecting: ["连接中", "正在验证本机服务与扩展的身份。"],
-  connected: ["已连接", "已授权的 MCP 客户端现在可以列出账户和文件夹、搜索和阅读邮件、下载附件。"],
+  connected: ["已连接", "已连接到本机服务。可以管理客户端、令牌和邮件权限。"],
   retrying: ["等待服务", "正在自动重试。请检查本机服务是否已启动，端口是否一致。"],
   auth_failed: ["验证失败", "请核对配对密钥及已绑定的 Thunderbird 配置文件。要重新输入，请先解除配对。"],
   version_mismatch: ["版本不兼容", "请将扩展和本机服务更新到兼容的版本。"],
@@ -19,7 +22,8 @@ const form = document.querySelector<HTMLFormElement>("#settings")!;
 const actions = document.getElementById("actions")!;
 const status = document.getElementById("status")!;
 const detail = document.getElementById("detail")!;
-const endpoint = document.getElementById("endpoint")!;
+const access = createAccessControls();
+const confirmationControls = createConfirmationControls(send);
 const port = document.querySelector<HTMLInputElement>("#port")!;
 const key = document.querySelector<HTMLInputElement>("#key")!;
 const consent = document.querySelector<HTMLInputElement>("#consent")!;
@@ -40,7 +44,6 @@ function render(result: SettingsStatus): void {
     }
   }
   if (result.paired) {
-    endpoint.textContent = `127.0.0.1:${result.port}`;
     form.reset();
     void refreshGrants();
   } else if (form.hidden) {
@@ -48,6 +51,8 @@ function render(result: SettingsStatus): void {
   }
   actions.hidden = !result.paired;
   form.hidden = result.paired;
+  access.render(result);
+  confirmationControls.render(result);
 }
 
 function permissionControl(id: string, label: string, permissions: OptionalPermission[]) {
@@ -86,6 +91,7 @@ const permissionControls = [
   permissionControl("update", "标记", ["messagesUpdate"]),
   permissionControl("draft", "起草", [...DRAFT_PERMISSIONS]),
   permissionControl("send", "发送", ["compose.send"]),
+  permissionControl("delete", "永久删除", ["messagesDelete"]),
 ];
 
 async function refreshGrants() {
@@ -95,6 +101,7 @@ async function refreshGrants() {
     const result = await messenger.permissions.getAll();
     if (revision !== grantRevision || changingGrant) return;
     granted = new Set(result.permissions);
+    confirmationControls.setGrants(granted);
     const drafts = DRAFT_PERMISSIONS.every(p => granted.has(p));
     for (const { id, label, permissions, button, description } of permissionControls) {
       const enabled = permissions.every(p => granted.has(p));
@@ -102,9 +109,10 @@ async function refreshGrants() {
       button.textContent = (enabled ? "关闭" : "开启") + label;
       button.disabled = id === "send" && !drafts && !enabled;
       description.toggleAttribute("data-enabled", enabled);
-      description.textContent = button.disabled ? "请先开启起草" : enabled ? "已开启，需逐批确认" : "未开启";
+      description.textContent = button.disabled ? "请先开启起草" : enabled ? "已开启" : "未开启";
     }
   } catch {
+    confirmationControls.setGrants(new Set());
     for (const { button, description } of permissionControls) {
       button.disabled = true;
       description.textContent = "权限检查失败，请在扩展管理器中核对。";
@@ -138,6 +146,29 @@ async function send(action: SettingsAction): Promise<void> {
     }
   }
 }
+
+const importFile = document.querySelector<HTMLInputElement>("#pairing-file")!;
+document.getElementById("import-pairing")!.addEventListener("click", event => {
+  if (event.isTrusted && !busy && !form.hidden) importFile.click();
+});
+importFile.addEventListener("change", async event => {
+  const file = importFile.files?.[0];
+  importFile.value = "";
+  if (!event.isTrusted || !file || form.hidden || busy) return;
+  key.value = "";
+  consent.checked = false;
+  try {
+    if (file.size > 4 * 1024 * 1024) throw new Error();
+    const info = readPairingFile(await file.text());
+    if (form.hidden || busy) return;
+    port.value = String(info.port);
+    key.value = info.pairingKey;
+    error.hidden = true;
+  } catch {
+    error.textContent = "请在本机选择 Thunder MCP 生成的有效 config.json。";
+    error.hidden = false;
+  }
+});
 
 form.addEventListener("submit", (event) => {
   event.preventDefault();

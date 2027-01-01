@@ -1,6 +1,8 @@
 import type { ServerWebSocket } from "bun";
+import { z } from "zod";
 import {
-  PROTOCOL_VERSION, clientFrameSchema, makeProof, nonce, verifyProof,
+  PROTOCOL_VERSION, clientFrameSchema, makeProof, nonce, verifyProof, changesAccess,
+  type AdminCommand, type AdminResult,
   type Hello, type ServerFrame, type MailRequest, MailError,
 } from "@thunder-mcp/protocol";
 import { version } from "../../package.json";
@@ -31,7 +33,10 @@ function send(ws: Socket, frame: ServerFrame) {
   if (!ws.send(text)) throw new MailError("BRIDGE_OFFLINE");
 }
 
-export class Bridge {
+// MCP handlers only receive a revocable view of the mail connection.
+export type Bridge = Pick<BridgeConnection, "status" | "request">;
+
+export class BridgeConnection {
   private active?: Socket;
   private offlineReason: "BRIDGE_OFFLINE" | "VERSION_MISMATCH" = "BRIDGE_OFFLINE";
 
@@ -39,6 +44,7 @@ export class Bridge {
     private readonly pairingKey: string,
     private readonly pin: OriginPin,
     private readonly timing: BridgeTiming = { handshakeMs: 8000, heartbeatMs: 10000 },
+    private readonly administer?: (command: AdminCommand) => AdminResult,
   ) {}
 
   status() {
@@ -90,7 +96,30 @@ export class Bridge {
     const data = ws.data;
     try {
       if (typeof raw !== "string" || (data.phase !== "online" && raw.length > 4096)) return this.end(ws, 4400);
-      const frame = clientFrameSchema.parse(JSON.parse(raw));
+      const value = JSON.parse(raw);
+      if (value?.type === "admin") {
+        // This branch is reachable only after proof verification and origin pinning.
+        if (this.active !== ws || data.phase !== "online" || !z.uuid().safeParse(value.requestId).success) {
+          return this.end(ws, 4400);
+        }
+        const reply = (result: AdminResult) => {
+          const packet = { type: "adminResult" as const, requestId: value.requestId, result };
+          if (Buffer.byteLength(JSON.stringify(packet)) > 65536) packet.result = { ok: false, code: "TOO_LARGE" };
+          send(ws, packet);
+        };
+        if (Buffer.byteLength(raw) > 65536) return reply({ ok: false, code: "TOO_LARGE" });
+        const parsed = clientFrameSchema.safeParse(value);
+        if (!parsed.success || parsed.data.type !== "admin") return reply({ ok: false, code: "INVALID" });
+        const { command } = parsed.data;
+        if (!this.administer) return reply({ ok: false, code: "UNAVAILABLE" });
+        const result = this.administer(command);
+        if (result.ok && changesAccess(command)) {
+          data.gateway?.close();
+          data.gateway = new Gateway(message => send(ws, message), this.timing.requestMs);
+        }
+        return reply(result);
+      }
+      const frame = clientFrameSchema.parse(value);
       if (data.phase === "online" && (frame.type === "result" || frame.type === "error")) {
         data.gateway?.receive(frame);
         return;

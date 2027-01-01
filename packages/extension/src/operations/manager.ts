@@ -1,7 +1,8 @@
 import {
-  MailError, nonce, receiptSchema, type ClientScope, type MailRequest, type Receipt,
+  MAX_TRASH_MESSAGES, MailError, nonce, receiptSchema, type ClientScope, type ItemResult, type MailRequest, type Receipt,
 } from "@thunder-mcp/protocol";
 import { notifyReview, type ReviewItem } from "../review";
+import { confirmationKinds, confirmations, type ConfirmationSettings } from "../confirmation";
 import type { Plan } from "./plan";
 
 type Change = Extract<MailRequest, { params: { operationId: string } }>;
@@ -25,6 +26,7 @@ interface Storage {
 const REVIEW_MS = 5 * 60_000;
 const RETAIN_MS = 24 * 60 * 60_000;
 const STORE = "operationJournal";
+const SUCCEEDED = new Set<ItemResult>(["moved", "updated", "drafted", "sent", "deleted"]);
 
 function keyFor(scope: ClientScope, id: string) {
   return JSON.stringify([scope.clientId, scope.accountIds && [...scope.accountIds].sort(), id]);
@@ -47,6 +49,7 @@ export class Operations {
     private readonly storage: () => Storage = () => messenger.storage.local,
     private readonly notify: () => Promise<void> = notifyReview,
     private readonly now: () => number = Date.now,
+    private readonly policy: Pick<ConfirmationSettings, "permit"> = confirmations,
   ) {}
 
   // Only journal changes are serialized here. Status queries remain possible
@@ -109,6 +112,10 @@ export class Operations {
 
   async request(req: Change, prepare: () => Promise<Plan>, session: AbortSignal, signal: AbortSignal) {
     const { operationId } = req.params;
+    // Only a local choice made before the request can skip the review. Never
+    // infer it from a client parameter or apply it to an existing receipt.
+    const deletion = confirmationKinds.find(kind => req.method === kind + ".request");
+    const permit = deletion && this.policy.permit(deletion);
     const key = keyFor(req, operationId);
     const digest = await fingerprint(req);
     const duplicate = () => {
@@ -125,33 +132,49 @@ export class Operations {
       if (old) return old;
       if (signal.aborted || session.aborted) throw new MailError("CANCELLED");
       if (this.active.size >= 8 || this.entries.size >= 1000) throw new MailError("BUSY");
-      if (!plan.locks.length || plan.locks.length > 20 || new Set(plan.locks).size !== plan.locks.length) {
+      if (deletion && plan.preview.kind !== deletion) throw new MailError("INVALID_ARGUMENT");
+      const automatic = permit?.() ? permit : undefined;
+      const emptyTrash = req.method === "emptyTrash.request";
+      const locks = new Set(plan.locks);
+      if (locks.size !== plan.locks.length || (emptyTrash
+        ? plan.preview.kind !== "emptyTrash" || plan.preview.total !== locks.size || locks.size > MAX_TRASH_MESSAGES
+        : !locks.size || locks.size > 20)) {
         throw new MailError("INVALID_ARGUMENT");
       }
       for (const other of this.active.values()) {
-        if (other.plan.locks.some((lock) => plan.locks.includes(lock))) throw new MailError("BUSY");
+        if (other.plan.locks.some(lock => locks.has(lock))) throw new MailError("BUSY");
       }
       const created = this.now();
-      const receipt: Receipt = { operationId, kind: plan.preview.kind, state: "pending",
-        results: plan.locks.map(() => "not_attempted") };
+      // Lock every reviewed message, but journal only one native Trash deletion.
+      const receipt: Receipt = {
+        operationId, kind: plan.preview.kind, state: !locks.size ? "completed" : automatic ? "running" : "pending",
+        ...(emptyTrash ? { total: locks.size } : {}),
+        results: Array<ItemResult>(emptyTrash ? Math.min(locks.size, 1) : locks.size).fill("not_attempted"),
+      };
       const entry = { key, created, digest, receipt };
       this.entries.set(key, entry);
       try { await this.save(); } catch (error) { this.entries.delete(key); throw error; }
+      // Journal even a no-op. A replay must never target later arrivals.
+      if (!locks.size) return structuredClone(receipt);
       const reviewId = nonce();
       const item = { ...plan.preview, reviewId, operationId, clientId: req.clientId, expiresAt: created + REVIEW_MS };
-      const expire = () => { void this.access(async () => {}).catch(() => {}); };
-      const timer = setTimeout(expire, REVIEW_MS + 1);
-      session.addEventListener("abort", expire, { once: true });
-      const cleanup = () => {
-        clearTimeout(timer);
-        session.removeEventListener("abort", expire);
-      };
-      const job = { entry, plan, item, session, cleanup };
+      const job: Pending = { entry, plan, item, session, cleanup() {} };
       this.active.set(reviewId, job);
       if (session.aborted || signal.aborted) {
         this.release(job, "expired");
         await this.save();
+      } else if (automatic) {
+        // The running receipt and locks exist before execution starts. Clients
+        // can query progress without holding the journal's write queue open.
+        void this.enqueue(job, automatic);
       } else {
+        const expire = () => { void this.access(async () => {}).catch(() => {}); };
+        const timer = setTimeout(expire, REVIEW_MS + 1);
+        session.addEventListener("abort", expire, { once: true });
+        job.cleanup = () => {
+          clearTimeout(timer);
+          session.removeEventListener("abort", expire);
+        };
         // A blocked tab can be reopened from the extension's settings.
         void this.notify().catch(() => {});
       }
@@ -178,35 +201,39 @@ export class Operations {
       try { await this.save(); } catch (error) { this.release(job, "failed"); throw error; }
       return job;
     });
-    if (!job) return;
-    const work = this.execution.then(() => this.execute(job));
-    this.execution = work.catch(() => {});
-    await work;
+    if (job) await this.enqueue(job);
   }
 
-  private async execute(job: Pending) {
+  private enqueue(job: Pending, automatic?: () => boolean) {
+    const work = this.execution.then(() => this.execute(job, automatic));
+    this.execution = work.catch(() => {});
+    return work;
+  }
+
+  private async execute(job: Pending, automatic?: () => boolean) {
     const { entry: { receipt }, plan, session } = job;
     let state: Receipt["state"] = "failed";
     const persist = () => this.access(() => this.save());
+    const stopped = () => session.aborted || automatic?.() === false;
     try {
-      if (session.aborted || this.now() >= job.item.expiresAt) return;
+      if (stopped() || this.now() >= job.item.expiresAt) return;
       await plan.validate();
       for (let index = 0; index < receipt.results.length; index++) {
-        if (session.aborted) break;
+        if (stopped()) break;
         // Write-ahead record: after a crash, an in-flight write is never retried.
         receipt.results[index] = "unknown";
         await persist();
-        if (session.aborted) {
+        if (stopped()) {
           receipt.results[index] = "not_attempted";
           break;
         }
-        const result = await plan.run(index);
+        const result = await plan.run(index, stopped);
         receipt.results[index] = result;
         await persist();
-        if (!["moved", "updated", "drafted", "sent"].includes(result)) break;
+        if (!SUCCEEDED.has(result)) break;
       }
     } finally {
-      const successes = receipt.results.filter(v => ["moved", "updated", "drafted", "sent"].includes(v)).length;
+      const successes = receipt.results.filter(v => SUCCEEDED.has(v)).length;
       if (receipt.results.includes("unknown")) state = "unknown";
       else if (successes === receipt.results.length) state = "completed";
       else if (successes || receipt.results.includes("copied_only")) state = "partial";

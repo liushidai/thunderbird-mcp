@@ -29,6 +29,7 @@ class Element {
   addEventListener(name: string, listener: (event: object) => void) { this.listeners[name] = listener; }
   replaceChildren(...children: Element[]) { this.children = children; }
   append(...children: Element[]) { this.children.push(...children); }
+  prepend(...children: Element[]) { this.children.unshift(...children); }
   add() {}
   toggleAttribute(key: string, value: boolean) {
     if (value) this.attributes.add(key);
@@ -160,6 +161,99 @@ test("sending needs a complete preview and separate acknowledgement, even with a
   expect(sent[1]).toEqual({ type: "review.decide", decision: "approve", reviewId: "private-id" });
 });
 
+test("permanent deletion requires a trusted acknowledgement and a separate genuine approval", async () => {
+  const { node, sent } = await fixture(Date.now() + 60_000, { kind: "delete", destinationName: "" });
+  const approve = node("approve");
+  const checkbox = node("confirm-delete");
+  const click = () => approve.listeners.click!({ isTrusted: true });
+  expect(node("account").textContent).toBe("test");
+  expect(node("folder").textContent).toBe("Inbox");
+  expect(node("delete-warning").hidden).toBe(false);
+  expect(node("delete-warning").textContent).toContain("无法撤销");
+  expect(node("delete-confirmation").hidden).toBe(false);
+  expect(node("send-confirmation").hidden).toBe(true);
+  expect(approve.textContent).toContain("永久删除");
+  expect(approve.hasAttribute("data-caution")).toBe(true);
+  expect(approve.disabled).toBe(true);
+  click();
+  let canceled = false;
+  checkbox.listeners.click!({ isTrusted: false, preventDefault() { canceled = true; } });
+  expect(canceled).toBe(true);
+  checkbox.checked = true;
+  checkbox.listeners.change!({ isTrusted: false });
+  click();
+  expect(approve.disabled).toBe(true);
+  checkbox.checked = true;
+  checkbox.listeners.change!({ isTrusted: true });
+  expect(approve.disabled).toBe(false);
+  approve.listeners.click!({ isTrusted: false });
+  checkbox.checked = false;
+  checkbox.listeners.change!({ isTrusted: true });
+  click();
+  expect(sent).toHaveLength(1);
+  checkbox.checked = true;
+  checkbox.listeners.change!({ isTrusted: true });
+  click();
+  expect(sent.slice(1)).toEqual([{ type: "review.decide", decision: "approve", reviewId: "private-id" }]);
+});
+
+test("empty trash always shows the full count, limits the preview, and resets consent on selection", async () => {
+  const messages = Array.from({ length: 27 }, (_, i) => ({
+    subject: "mail-" + i, author: "a@example.invalid", date: "2026-12-01T00:00:00Z",
+  }));
+  const { node, sent } = await fixture(Date.now() + 60_000, {
+    kind: "emptyTrash", folderName: "Trash", destinationName: "", total: 27, messages,
+  }, [
+    { reviewId: "second", operationId: "other-operation", messages: messages.slice(0, 20) },
+    { reviewId: "third", operationId: "small", total: 1, messages: messages.slice(0, 1) },
+  ]);
+  const select = (id: string) => {
+    node("requests").value = id;
+    node("requests").listeners.change!({ isTrusted: true });
+  };
+  const checkbox = node("confirm-delete");
+  const approve = node("approve");
+  select("private-id");
+  expect(node("messages").children).toHaveLength(20);
+  expect(node("messages").children[19]!.children[0]!.textContent).toBe("mail-19");
+  expect(node("title").textContent).toContain("清空垃圾箱 · 27 封");
+  expect(node("delete-warning").textContent).toContain("全部 27 封");
+  expect(node("notice").textContent).toContain("前 20 封");
+  expect(approve.textContent).toContain("27 封");
+  expect(approve.disabled).toBe(true);
+  checkbox.checked = true;
+  checkbox.listeners.change!({ isTrusted: true });
+  expect(approve.disabled).toBe(false);
+  select("third");
+  expect(node("notice").textContent).toContain("全部 1 封");
+  expect(checkbox.checked).toBe(false);
+  expect(approve.disabled).toBe(true);
+  select("second");
+  expect(approve.disabled).toBe(true);
+  checkbox.checked = true;
+  checkbox.listeners.change!({ isTrusted: true });
+  approve.listeners.click!({ isTrusted: true });
+  expect(sent.slice(1)).toEqual([{ type: "review.decide", decision: "approve", reviewId: "second" }]);
+});
+
+test("an incomplete deletion preview can only be rejected", async () => {
+  const invalid: Partial<ReviewItem>[] = [
+    { kind: "delete", messages: [] }, { kind: "delete", accountName: "" }, { kind: "delete", folderName: "" },
+    { kind: "emptyTrash" }, { kind: "emptyTrash", total: 0 }, { kind: "emptyTrash", total: 23 },
+  ];
+  for (const item of invalid) {
+    const { node, sent } = await fixture(Date.now() + 60_000, item);
+    const checkbox = node("confirm-delete");
+    expect(checkbox.disabled).toBe(true);
+    checkbox.checked = true;
+    checkbox.listeners.change!({ isTrusted: true });
+    expect(node("approve").disabled).toBe(true);
+    node("approve").listeners.click!({ isTrusted: true });
+    node("reject").listeners.click!({ isTrusted: true });
+    expect(sent.slice(1)).toEqual([{ type: "review.decide", decision: "reject", reviewId: "private-id" }]);
+  }
+});
+
 test("settings only requests a specific optional permission on a genuine button click", async () => {
   expect(manifest.optional_permissions).toEqual([...OPTIONAL_PERMISSIONS]);
   for (const permission of OPTIONAL_PERMISSIONS) expect(manifest.permissions).not.toContain(permission);
@@ -179,7 +273,9 @@ test("settings only requests a specific optional permission on a genuine button 
   };
   runInNewContext(await bundle("options"), { document, messenger, setInterval() {} });
   await Bun.sleep(0);
-  for (const [id, permission] of [["move", "messagesMove"], ["update", "messagesUpdate"]] as const) {
+  for (const [id, permission] of [
+    ["move", "messagesMove"], ["update", "messagesUpdate"], ["delete", "messagesDelete"],
+  ] as const) {
     const click = node("toggle-" + id).listeners.click!;
     click({ isTrusted: false });
     expect(granted.size).toBe(0);

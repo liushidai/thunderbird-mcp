@@ -46,7 +46,8 @@ interface TextPart { contentType: string; content: string }
 export interface Attachment { name: string; contentType: string; size: number; partName?: string }
 export interface Tag { key: string; tag: string; color: string }
 export type Update = { read: boolean } | { tags: string[] };
-interface MessagePage { id: string | null; messages: Header[] }
+export interface MessagePage { id: string | null; messages: Header[] }
+export type DeleteListener = (deleted: MessagePage) => void;
 export type MoveListener = (originals: MessagePage, destinations: MessagePage) => void;
 export interface MoveEvent {
   addListener(listener: MoveListener): void;
@@ -55,7 +56,7 @@ export interface MoveEvent {
 
 export interface MailAPI {
   permissions?: {
-    contains(details: { permissions: ("messagesMove" | "messagesUpdate")[] }): Promise<boolean>;
+    contains(details: { permissions: ("messagesMove" | "messagesUpdate" | "messagesDelete")[] }): Promise<boolean>;
   };
   accounts: {
     list(includeSubFolders: false): Promise<Account[]>;
@@ -68,6 +69,7 @@ export interface MailAPI {
     getFolderCapabilities?(folderId: string): Promise<{ canAddMessages: boolean; canDeleteMessages: boolean }>;
   };
   messages: {
+    list?(folderId: string): Promise<MessagePage>;
     query(query: Query): Promise<string>;
     continueList(id: string): Promise<MessagePage>;
     abortList(id: string): Promise<void>;
@@ -78,6 +80,11 @@ export interface MailAPI {
     listTags?(): Promise<Tag[]>;
     update?(id: number, update: Update): Promise<void>;
     move?(ids: number[], destination: string, options: { isUserAction: boolean }): Promise<void>;
+    delete?(ids: number[], options: { deletePermanently: true; isUserAction: true }): Promise<void>;
+    onDeleted?: {
+      addListener(listener: DeleteListener): void;
+      removeListener(listener: DeleteListener): void;
+    };
     onMoved?: MoveEvent;
     onCopied?: MoveEvent;
   };

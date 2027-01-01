@@ -62,17 +62,30 @@ const samples = [
     "", "AQIDBA==", "--test-mime--",
   ].join("\r\n")],
   ["Unrelated", "text/plain", "This message must not match the subject filter."],
+  ["Remove A", "text/plain", "Synthetic permanent deletion sample A."],
+  ["Remove B", "text/plain", "Synthetic permanent deletion sample B."],
+  ["Queued earlier", "text/plain", "Second item in the approved Trash snapshot."],
+  ["Direct action", "text/plain", "Fixture for opt-in deletion without a review tab."],
 ].map(([subject, contentType, body], i) => [
   `From: Sender <sender@example.invalid>`, "To: Receiver <receiver@example.invalid>",
   `Date: Fri, 04 Dec 2026 11:0${i}:00 +0000`, `Message-ID: <smoke-${i}@example.invalid>`,
   `Subject: ${subject}`, "MIME-Version: 1.0", `Content-Type: ${contentType}`, "", body, "",
 ].join("\r\n"));
 
-// Only this temporary, separately installed extension has import permission.
-// Unload it before loading the project add-on.
-export function makeSeeder(dir: string, url: string) {
+// Cross the default native page size for both messages.list and onDeleted.
+export const arrivingSubjects = Array.from({ length: 101 }, (_, i) => "Arrived during review " + i);
+const arrivals = arrivingSubjects.map((subject, i) => [
+  "From: Sender <sender@example.invalid>", "To: Receiver <receiver@example.invalid>",
+  "Message-ID: <late-" + i + "@example.invalid>", "Date: Fri, 04 Dec 2026 11:59:00 +0000",
+  "Subject: " + subject, "Content-Type: text/plain", "", "Outside the approved set.", "",
+].join("\r\n"));
+
+// A separate import-only extension seeds the mailbox or simulates a late
+// delivery into Trash. Each instance is removed as soon as its import finishes.
+export function makeSeeder(dir: string, url: string, late = false) {
   const id = `{${randomUUID()}}`;
-  const path = join(dir, "seed.xpi");
+  const path = join(dir, late ? "arrival.xpi" : "seed.xpi");
+  const filter = late ? { specialUse: ["trash"] } : { name: mailbox };
   const manifest = {
     manifest_version: 2, name: "Isolated mail fixture", version: "1.0",
     browser_specific_settings: { gecko: { id } },
@@ -88,13 +101,13 @@ export function makeSeeder(dir: string, url: string) {
         if (accounts.length !== 1 || !["none", "local"].includes(account.type)) {
           throw new Error("Expected only the test Local Folders account");
         }
-        const folders = await messenger.folders.query({accountId: account.id, name: "${mailbox}"});
+        const folders = await messenger.folders.query({accountId: account.id, ...${JSON.stringify(filter)}});
         if (folders.length !== 1) throw new Error("Test mailbox not found");
-        for (const raw of ${JSON.stringify(samples)}) {
+        for (const raw of ${JSON.stringify(late ? arrivals : samples)}) {
           const file = new File([raw], "sample.eml", {type: "message/rfc822"});
           await messenger.messages.import(file, folders[0].id);
         }
-        control.send("seeded");
+        control.send("${late ? "delivered" : "seeded"}");
       } catch (e) {
         control.send("error: " + e.message);
       }
@@ -111,7 +124,7 @@ export function makeDriver(dir: string, xpi: string, url: string, port: number, 
   const manifest = JSON.parse(strFromU8(files["manifest.json"]!));
   const id = `{${randomUUID()}}`;
   manifest.browser_specific_settings.gecko.id = id;
-  const grant = ["messagesMove", "messagesUpdate", "compose", "compose.save", "compose.send"];
+  const grant = ["messagesDelete", "messagesMove", "messagesUpdate", "compose", "compose.save", "compose.send"];
   for (const permission of grant) {
     assert(manifest.optional_permissions.includes(permission));
     assert(!manifest.permissions.includes(permission));
@@ -124,8 +137,17 @@ export function makeDriver(dir: string, xpi: string, url: string, port: number, 
       const control = new WebSocket("${url}");
       const el = (id) => document.getElementById(id);
       control.onmessage = async ({data}) => {
-        if (data !== "disconnect") return;
         try {
+          if (data === "direct" || data === "restore") {
+            const required = data === "restore";
+            const status = await messenger.runtime.sendMessage({ type: "confirmation", kind: "delete", required });
+            if (status.confirmations.delete !== required || !status.confirmations.trash || !status.confirmations.emptyTrash) {
+              throw new Error("Expected an independent deletion confirmation setting");
+            }
+            control.send(data);
+            return;
+          }
+          if (data !== "disconnect") return;
           // This temporary profile contains only synthetic, already saved drafts.
           for (const tab of await messenger.tabs.query({type: "messageCompose"})) {
             await messenger.tabs.remove(tab.id);
@@ -145,8 +167,14 @@ export function makeDriver(dir: string, xpi: string, url: string, port: number, 
             el("key").value = "${key}";
             el("consent").checked = true;
             el("pair").click();
-          } else if (state === "connected") {
+          } else if (state === "connected" && !el("access-controls").disabled && el("client-list").value === "default") {
             clearInterval(poll);
+            if (!el("endpoint").textContent.endsWith(":${port}/mcp") ||
+                !el("setup-preview").textContent.includes("<TOKEN>") || window.top !== window ||
+                !el("confirmation-status-delete").textContent.includes("每批确认")) {
+              control.send("error: Invalid access panel or default deletion policy");
+              return;
+            }
             control.send("paired");
           }
         }, 100);
@@ -167,6 +195,22 @@ export function makeDriver(dir: string, xpi: string, url: string, port: number, 
           const item = list[0];
           if (list.length !== 1 || item.operationId !== operationId || item.kind !== kind) {
             throw new Error("Expected one pending review for the requested operation");
+          }
+          if (kind === "delete" || kind === "emptyTrash") {
+            if (kind === "emptyTrash" && (item.messages.length !== Math.min(20, item.total) ||
+                !document.getElementById("title").textContent.includes(item.total + " 封"))) {
+              throw new Error("Trash review count or preview mismatch");
+            }
+            const check = document.getElementById("confirm-delete");
+            const warning = document.getElementById("delete-warning");
+            if (!check || check.disabled || check.checked || !warning || warning.hidden ||
+                !document.getElementById("approve").disabled) {
+              throw new Error("Expected an unchecked permanent deletion warning and disabled approval");
+            }
+            check.click();
+            if (check.checked || !document.getElementById("approve").disabled) {
+              throw new Error("A synthetic click must not enable irreversible actions");
+            }
           }
           const result = await messenger.runtime.sendMessage({
             type: "review.decide", reviewId: item.reviewId, decision,
@@ -209,7 +253,7 @@ export function fixtureControl() {
   });
   return {
     url: `ws://127.0.0.1:${server.port}${path}`,
-    ready(expected: "seeded" | "paired" | "review" | `submitted:${string}`) {
+    ready(expected: "seeded" | "delivered" | "paired" | "review" | "direct" | "restore" | `submitted:${string}`) {
       if (state.startsWith("error:")) throw new Error(state);
       return state === expected;
     },
@@ -217,6 +261,7 @@ export function fixtureControl() {
       assert(reviewer, "Expected an open review page");
       reviewer.send(JSON.stringify({ operationId, kind, decision }));
     },
+    toggleReview: (mode: "direct" | "restore") => server.publish("options", mode),
     disconnect: () => server.publish("options", "disconnect"),
     stop: () => server.stop(true),
   };

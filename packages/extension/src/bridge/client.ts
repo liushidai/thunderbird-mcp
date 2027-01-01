@@ -1,11 +1,13 @@
 import {
   PROTOCOL_VERSION,
+  adminCommandSchema, changesAccess,
   makeProof,
   nonce,
   serverFrameSchema,
   verifyProof,
   type ClientFrame,
   type Hello,
+  type AdminCommand, type AdminResult,
 } from "@thunder-mcp/protocol";
 import { MailDispatcher, type MailSession } from "./dispatch";
 
@@ -32,6 +34,13 @@ export class BridgeClient {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private attempts = 0;
   private current: BridgeState = "disconnected";
+  private control?: {
+    id: string;
+    command: AdminCommand;
+    resolve(result: AdminResult): void;
+    timeout: ReturnType<typeof setTimeout>;
+  };
+  private revision?: string;
 
   constructor(
     private readonly versions: Pick<Hello, "extensionVersion" | "thunderbirdVersion">,
@@ -41,6 +50,45 @@ export class BridgeClient {
 
   get state(): BridgeState {
     return this.current;
+  }
+
+  get accessRevision() {
+    return this.revision;
+  }
+
+  // Only the local options page can initiate a management request. Never cache
+  // a token, use a mail request ID, or retry an uncertain credential change.
+  admin(command: AdminCommand): Promise<AdminResult> {
+    const socket = this.socket;
+    if (!socket || this.current !== "connected" || this.control) {
+      return Promise.resolve({ ok: false, code: "UNAVAILABLE" });
+    }
+    const parsed = adminCommandSchema.safeParse(command);
+    if (!parsed.success) return Promise.resolve({ ok: false, code: "INVALID" });
+    const id = crypto.randomUUID();
+    const payload = JSON.stringify({ type: "admin", requestId: id, command: parsed.data });
+    if (encoder.encode(payload).length > 65536) return Promise.resolve({ ok: false, code: "TOO_LARGE" });
+    return new Promise(resolve => {
+      const timeout = setTimeout(() => {
+        if (this.control?.id !== id) return;
+        this.cancelControl();
+        // The change may already be effective. Discard all old references.
+        this.mail?.dispose();
+        this.mail = undefined;
+        socket.close(4408);
+      }, 8000);
+      this.control = { id, command: parsed.data, resolve, timeout };
+      try { socket.send(payload); } catch { this.cancelControl(); }
+    });
+  }
+
+  private cancelControl() {
+    this.revision = undefined;
+    const pending = this.control;
+    if (!pending) return;
+    this.control = undefined;
+    clearTimeout(pending.timeout);
+    pending.resolve({ ok: false, code: "UNAVAILABLE" });
   }
 
   connect(credentials: Credentials): void {
@@ -54,6 +102,7 @@ export class BridgeClient {
     this.current = "disconnected";
     const previous = this.socket;
     this.socket = undefined;
+    this.cancelControl();
     this.mail?.dispose();
     this.mail = undefined;
     previous?.close(1000);
@@ -74,6 +123,7 @@ export class BridgeClient {
     const finish = (code: number) => {
       if (this.socket !== socket) return;
       this.socket = undefined;
+      this.cancelControl();
       this.mail?.dispose();
       this.mail = undefined;
       clearTimeout(this.timer);
@@ -136,6 +186,25 @@ export class BridgeClient {
         } else if (phase === "online" && frame.type === "ping") {
           send({ type: "pong" });
           watchdog(30_000);
+        } else if (phase === "online" && frame.type === "adminResult") {
+          const pending = this.control;
+          if (!pending || frame.requestId !== pending.id) return finish(4400);
+          const result = frame.result;
+          if (result.ok) {
+            if ((pending.command.action === "token") !== !!result.token ||
+                (pending.command.action === "detail") !== !!result.detail ||
+                (pending.command.action === "detail" && result.detail?.clientId !== pending.command.clientId)) {
+              return finish(4400);
+            }
+            this.revision = result.revision;
+            if (changesAccess(pending.command)) {
+              this.mail?.dispose();
+              this.mail = new MailDispatcher(this.createSession?.());
+            }
+          }
+          clearTimeout(pending.timeout);
+          this.control = undefined;
+          pending.resolve(result);
         } else if (phase === "online" && this.mail && frame.type === "request") {
           const reply = await this.mail.run(frame);
           if (reply && this.socket === socket && socket.readyState === WebSocket.OPEN) {

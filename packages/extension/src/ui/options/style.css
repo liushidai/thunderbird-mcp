@@ -1,3 +1,5 @@
+@import url("confirmation.css");
+
 :root {
   color-scheme: light dark;
   font: 15px/1.6 system-ui, "Microsoft YaHei", sans-serif;
@@ -65,7 +67,7 @@ button:hover { filter: brightness(.93); }
 button:disabled { opacity: .55; cursor: wait; }
 code { display: block; margin: 22px 0; }
 #actions .note { margin-top: 18px; }
-.permission { border-block: 1px solid var(--line); padding-block: 20px; margin-bottom: 20px; }
+.permission { border-top: 1px solid var(--line); padding-top: 20px; }
 .permission h2 { margin: 0; font-size: 17px; }
 .permission .row { margin-top: 18px; }
 .permission button { color: var(--blue); background: transparent; border: 1px solid var(--line); font-size: 14px; }
@@ -73,4 +75,46 @@ code { display: block; margin: 22px 0; }
 .permission button:disabled { cursor: default; }
 .grant p { font-size: 13px; margin-top: 2px; }
 .grant p[data-enabled] { color: var(--green); }
+.irreversible { border-top: 1px solid var(--line); padding-top: 18px; }
+.irreversible b, .irreversible button, .irreversible p[data-enabled] { color: var(--danger); }
 #review { width: 100%; margin-top: 18px; }
+main:has(#actions:not([hidden])) { width: min(100% - 36px, 680px); margin-block: 32px; }
+#import-pairing { margin-top: 20px; }
+#access-panel { margin-block: 20px 24px; }
+#access-panel h2 { font-size: 17px; margin: 0; }
+#access-panel button, button.quiet { padding: 8px 13px; font-size: 14px; }
+button.quiet { color: var(--blue); background: var(--card); border: 1px solid var(--line); }
+button.link { background: none; color: var(--blue); }
+button.link:hover { text-decoration: underline; }
+#access-panel .danger, #access-message[data-error], #access-state[data-paused] { color: var(--danger); }
+#access-panel .endpoint {
+  background: var(--page); border: 1px solid var(--line); border-radius: 10px;
+  padding: 7px 8px 7px 13px; margin: 14px 0 0;
+}
+#endpoint { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
+#access-panel .note { margin-top: 9px; }
+#access-panel fieldset { margin: 0; padding: 0; border: none; min-width: 0; }
+#access-panel select {
+  max-width: 100%; font: inherit; color: inherit; background: var(--card);
+  border: 1px solid var(--line); border-radius: 8px; padding: 8px 11px;
+}
+.client-row { margin-top: 18px; }
+.client-row label, #client-summary { margin: 0; font-size: 14px; }
+#client-list { flex: 1; min-width: 8em; }
+#selected-client > .row { margin-block: 9px 12px; }
+.actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.tokens { gap: 10px; }
+#client-editor, #connection-setup, #account-list:not([hidden]) {
+  border-radius: 10px; background: var(--page); padding: 14px 16px; margin-top: 15px;
+}
+#client-editor label { margin-block: 0 6px; }
+#client-editor .consent { margin-block: 12px 0; align-items: center; overflow-wrap: anywhere; }
+#client-editor .actions { margin-top: 16px; }
+#account-list:not([hidden]) { max-height: 175px; overflow: auto; padding-top: 3px; background: var(--card); }
+#account-list:empty::before { content: "没有可选账户"; }
+#connection-setup summary { cursor: pointer; font-size: 14px; color: var(--blue); font-weight: 600; }
+#setup-preview { background: var(--card); padding: 12px; font-size: 13px; overflow: auto; border-radius: 6px; }
+#setup-hint { overflow-wrap: anywhere; }
+#access-message { font-size: 14px; color: var(--green); }
+#access-message:empty { display: none; }
+#reload-access { margin-top: 10px; }
