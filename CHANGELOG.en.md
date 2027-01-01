@@ -2,6 +2,10 @@
 
 [简体中文](CHANGELOG.md) | **English**
 
+## 1.2.5
+
+- Bumped the version for resubmission to Thunderbird Add-ons. Features and permissions are unchanged from 1.2.4. The extension works with the 1.2.4 local service.
+
 ## 1.2.4
 
 - **Approvals** replaces **Deletion confirmations**. All 10 actions have independent settings and ask before running by default. Upgrades preserve the three existing deletion settings. Sending still requires a separate request.
