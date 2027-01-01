@@ -2,6 +2,11 @@
 
 **简体中文** | [English](CHANGELOG.en.md)
 
+## 1.2.6
+
+- GitHub Release 新增 macOS 和 Linux（glibc）的 x64、arm64 安装包。解压后运行 `./Install.sh` 即可安装本机服务和配对助手，无需另装 Bun。
+- 发布前在各平台验证安装与卸载。五个安装包共用同一份 XPI，发布页提供统一的 SHA-256 校验清单。
+
 ## 1.2.5
 
 - 为重新提交 Thunderbird 附加组件商店更新版本号。功能和权限与 1.2.4 相同，可继续使用 1.2.4 本机服务。

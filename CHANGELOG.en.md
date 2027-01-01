@@ -2,6 +2,11 @@
 
 [简体中文](CHANGELOG.md) | **English**
 
+## 1.2.6
+
+- GitHub Releases now include x64 and arm64 packages for macOS and Linux (glibc). Extract the archive and run `./Install.sh` to install the local server and pairing helper without installing Bun.
+- The release workflow tests installation and removal on every platform. All five packages share one XPI, and the release includes a single SHA-256 checksum file.
+
 ## 1.2.5
 
 - Bumped the version for resubmission to Thunderbird Add-ons. Features and permissions are unchanged from 1.2.4. The extension works with the 1.2.4 local service.

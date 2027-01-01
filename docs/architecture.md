@@ -74,12 +74,12 @@ scripts/
 ├── build-extension.ts          构建扩展
 ├── release.ts                  打包发行版及源码
 ├── release-version.ts          同步发布版本
-└── windows.ts                  Windows 安装、启动和卸载
+└── desktop.ts                  Windows、macOS 和 Linux 安装、启动和卸载
 tests/
 ├── contract/                   协议契约
 ├── integration/                多客户端、连接、附件和错误
 ├── thunderbird/                临时配置、合成邮件和回环 SMTP 接收器
-└── windows/                    发行包安装和卸载验收
+└── desktop/                    发行包安装和卸载验收
 ```
 
 依赖方向为 `server → protocol ← extension`。两端不直接引用对方的生产代码。Zod 在运行时校验命令和结果，协议中没有任意脚本执行、修改权限或对待确认清单投票的远程入口。
@@ -94,7 +94,7 @@ tests/
 
 ### 配对与接入管理
 
-Windows 发行版在 `thunder-mcp.exe` 中包含本机配对助手 `net.thundermcp.pairing`。安装和卸载脚本分别为当前用户注册、注销助手。源码用户可在 Windows、Linux 和 macOS 上用 `bun run setup` 编译并注册独立助手 `thunder-mcp-pairing`（Windows 上为 `thunder-mcp-pairing.exe`），用 `bun run setup --unregister` 单独注销。助手的注册清单只允许 Thunder MCP 的扩展 ID。
+各平台的发行版将本机配对助手 `net.thundermcp.pairing` 和服务编译为同一个程序，Windows 上为 `thunder-mcp.exe`，macOS 和 Linux 上为 `thunder-mcp`。安装脚本为当前用户注册助手，卸载脚本只注销指向该版本的注册。源码用户可用 `bun run setup` 编译并注册独立助手 `thunder-mcp-pairing`（Windows 上为 `thunder-mcp-pairing.exe`），用 `bun run setup --unregister` 单独注销。助手的注册清单只允许 Thunder MCP 的扩展 ID。
 
 扩展后台通过 Thunderbird 的 [Native Messaging 接口](https://webextension-api.thunderbird.net/en/mv2/runtime.html) 与助手通信。首次配对分为两步。
 

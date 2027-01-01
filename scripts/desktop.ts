@@ -1,4 +1,6 @@
-import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, rmdirSync, unlinkSync } from "node:fs";
+import {
+  chmodSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmdirSync, unlinkSync,
+} from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { version } from "../package.json";
 import { configDir, setup } from "../packages/server/src/config";
@@ -14,7 +16,7 @@ async function digest(path: string) {
   return hasher.digest("hex");
 }
 
-// This entry point is compiled into the distributed Windows executable.
+// Each platform ships one binary for installation, serving, native messaging and stdio.
 async function run() {
   const command = process.argv[2] ?? "serve";
   if (isAbsolute(command) && command.endsWith(".json")) return runNativeHost();
@@ -24,24 +26,32 @@ async function run() {
     await import("../packages/server/src/main");
     return;
   }
+  const windows = process.platform === "win32";
+  const binary = windows ? "thunder-mcp.exe" : "thunder-mcp";
   if (command !== "install" && command !== "uninstall") {
-    throw new Error("用法  thunder-mcp.exe [install | serve | uninstall | --version | mcp-config <client> | stdio <ref>]");
+    throw new Error(`用法  ${binary} [install | serve | uninstall | --version | mcp-config <client> | stdio <ref>]`);
   }
   const source = dirname(process.execPath);
   const folder = resolve(configDir(), "app-" + version);
-  if (folder.toLowerCase() === source.toLowerCase()) throw new Error("请从解压后的原始发布包执行安装或卸载。");
+  if (existsSync(folder)) {
+    if (!lstatSync(folder).isDirectory()) throw new Error("目标目录无效。");
+    // Reject aliases of the installed directory, including symlinked parent paths.
+    const canonical = (path: string) => windows ? realpathSync.native(path).toLowerCase() : realpathSync.native(path);
+    if (canonical(folder) === canonical(source)) {
+      throw new Error("请从解压后的原始发布包执行安装或卸载。");
+    }
+  }
   const xpi = "thunder-mcp-" + version + ".xpi";
-  const names = ["thunder-mcp.exe", xpi];
+  const names = [binary, xpi];
   // Installer verification must never change the user's real host registration.
   const testName = process.env.THUNDER_MCP_TEST_HOST;
   if (testName !== undefined && (!process.env.THUNDER_MCP_HOME ||
       !/^net\.thundermcp\.pairing\.test_[a-f0-9]{32}$/.test(testName))) throw new Error("无效的隔离测试目录或名称。");
   const name = testName ?? NATIVE_HOST;
-  const host = { name, executable: join(folder, names[0]!), extensionId: manifest.browser_specific_settings.gecko.id,
-    manifestPath: defaultNativeManifestPath(name, folder) };
-  if (existsSync(folder) && (lstatSync(folder).isSymbolicLink() || !lstatSync(folder).isDirectory())) {
-    throw new Error("目标目录无效。");
-  }
+  const testHome = testName && !windows ? process.env.HOME : undefined;
+  if (testName && !windows && (!testHome || !isAbsolute(testHome))) throw new Error("请指定隔离测试的 HOME 目录。");
+  const host = { name, executable: join(folder, binary), extensionId: manifest.browser_specific_settings.gecko.id,
+    manifestPath: defaultNativeManifestPath(name, folder, process.platform, testHome) };
   // A different installation or a modified file must never be overwritten or removed.
   for (const name of names) {
     const target = join(folder, name);
@@ -67,9 +77,10 @@ async function run() {
     const target = join(folder, name);
     if (!existsSync(target)) copyFileSync(join(source, name), target, constants.COPYFILE_EXCL);
   }
+  if (!windows) chmodSync(host.executable, 0o700);
   registerNativeHost(host);
   console.log("已安装 Thunder MCP " + version);
-  console.log("1. 启动本地服务并保持窗口打开\n" + join(folder, names[0]!));
+  console.log("1. 启动本地服务并保持窗口打开\n" + host.executable);
   console.log("2. 在 Thunderbird 中从文件安装扩展\n" + join(folder, xpi));
   console.log("3. 扩展自动发现本机服务后，点击「允许配对」。连接后在「MCP 接入」中管理客户端和令牌。");
 }

@@ -74,12 +74,12 @@ scripts/
 ├── build-extension.ts          Extension build
 ├── release.ts                  Release and source archives
 ├── release-version.ts          Release version synchronization
-└── windows.ts                  Windows installation, startup and removal
+└── desktop.ts                  Installation, startup and removal on Windows, macOS and Linux
 tests/
 ├── contract/                   Protocol contracts
 ├── integration/                Multiple clients, connections, attachments and errors
 ├── thunderbird/                Temporary profile, synthetic messages and loopback SMTP sink
-└── windows/                    Release installation and removal tests
+└── desktop/                    Release installation and removal tests
 ```
 
 The dependency graph is `server → protocol ← extension`. Neither side imports production code from the other. Zod validates commands and results at runtime. Remote clients cannot run arbitrary scripts, change permissions or decide the outcome of a pending review.
@@ -94,7 +94,7 @@ The dependency graph is `server → protocol ← extension`. Neither side import
 
 ### Pairing and access management
 
-The Windows release includes the local pairing helper `net.thundermcp.pairing` in `thunder-mcp.exe`. The installer registers it for the current user, and the uninstaller removes the registration. For source builds on Windows, Linux and macOS, `bun run setup` compiles and registers the standalone helper `thunder-mcp-pairing` (`thunder-mcp-pairing.exe` on Windows). The command `bun run setup --unregister` removes just the registration. The helper’s manifest allows only the Thunder MCP extension ID.
+Release packages combine the local pairing helper `net.thundermcp.pairing` and the server in one executable, `thunder-mcp.exe` on Windows or `thunder-mcp` on macOS and Linux. The installer registers it for the current user. The uninstaller removes the registration only if it points to that version. For source builds, `bun run setup` compiles and registers the standalone helper `thunder-mcp-pairing` (`thunder-mcp-pairing.exe` on Windows). The command `bun run setup --unregister` removes just the registration. The helper’s manifest allows only the Thunder MCP extension ID.
 
 The extension background page uses Thunderbird’s [Native Messaging API](https://webextension-api.thunderbird.net/en/mv2/runtime.html) to communicate with the helper. Initial pairing takes place in two steps.
 

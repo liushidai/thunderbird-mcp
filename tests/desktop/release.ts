@@ -1,34 +1,41 @@
 // Run the actual installer and compiled server with isolated data and a random loopback port.
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync,
+} from "node:fs";
 import { join, dirname, isAbsolute, posix, toNamespacedPath } from "node:path";
 import { tmpdir } from "node:os";
 import { unzipSync } from "fflate";
 import { version } from "../../package.json";
 import manifestJson from "../../packages/extension/manifest.json";
 import { NATIVE_HOST, nonce, PROTOCOL_VERSION } from "@thunder-mcp/protocol";
-import { unregisterNativeHost } from "../../scripts/native-registration";
+import { defaultNativeManifestPath, unregisterNativeHost } from "../../scripts/native-registration";
 import { loadConfig } from "../../packages/server/src/config";
 import { postMcp, parseMcpResponse } from "../mcp";
 
+const windows = process.platform === "win32";
+const system = windows ? "Windows" : process.platform === "darwin" ? "macOS" : "Linux";
+const folder = `Thunder-MCP-${version}-${system}-${process.arch}`;
+const pkg = folder + (windows ? ".zip" : ".tar.gz");
+const bin = windows ? "thunder-mcp.exe" : "thunder-mcp";
 const base = realpathSync(tmpdir());
 const temp = mkdtempSync(join(base, "thunder-mcp-release-"));
-const home = join(temp, "user");
-const bundle = join(temp, "bundle");
+const profile = join(temp, "profile");
+const home = join(temp, "user data");
+const unpack = join(temp, "release files");
+const bundle = windows ? unpack : join(unpack, folder);
 const app = join(home, "app-" + version);
-const pkg = "Thunder-MCP-" + version + "-Windows-x64.zip";
-const bin = "thunder-mcp.exe";
 const name = NATIVE_HOST + ".test_" + crypto.randomUUID().replaceAll("-", "");
 const host = { name, executable: join(app, bin), extensionId: manifestJson.browser_specific_settings.gecko.id,
-  manifestPath: join(app, name + ".json") };
-const env = { ...process.env, THUNDER_MCP_HOME: home, THUNDER_MCP_TEST_HOST: name };
+  manifestPath: defaultNativeManifestPath(name, app, process.platform, profile) };
+const env = { ...process.env, HOME: profile, THUNDER_MCP_HOME: home, THUNDER_MCP_TEST_HOST: name };
 function nativeMessage(request: object, options: { id?: string; size?: number; manifest?: string } = {}) {
   const { id = host.extensionId, size, manifest = host.manifestPath } = options;
   const body = Buffer.from(JSON.stringify(request));
   const header = Buffer.alloc(4);
   header.writeUInt32LE(size ?? body.length);
   const child = Bun.spawnSync([host.executable, manifest, id], {
-    cwd: temp, stdin: Buffer.concat([header, body]), timeout: 8_000,
+    cwd: temp, env, stdin: Buffer.concat([header, body]), timeout: 8_000,
   });
   assert.equal(child.stderr.length, 0);
   if (child.exitCode !== 0) {
@@ -39,45 +46,76 @@ function nativeMessage(request: object, options: { id?: string; size?: number; m
   assert.equal(child.stdout.readUInt32LE(), child.stdout.length - 4);
   return JSON.parse(child.stdout.subarray(4).toString());
 }
-const run = (cmd: string) => {
-  const proc = Bun.spawnSync([join(bundle, bin), cmd], { cwd: temp, env, timeout: 30_000 });
+const run = (cmd: "install" | "uninstall" | "--version") => {
+  // Exercise the Unix entry scripts directly, including quoting and mode bits.
+  // The Windows launchers pause for a keypress, so invoke their CLI instead.
+  const command = windows || cmd === "--version" ? [join(bundle, bin), cmd]
+    : [join(bundle, cmd === "install" ? "Install.sh" : "Uninstall.sh")];
+  const proc = Bun.spawnSync(command, { cwd: temp, env, timeout: 30_000 });
   assert.equal(proc.exitCode, 0, proc.stderr.toString());
   return proc.stdout.toString();
 };
 const hash = (bytes: Uint8Array) => new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
+function extractTar(path: string, expected: string[]): Record<string, Uint8Array> {
+  const tar = (flag: string) => {
+    const result = Bun.spawnSync(["tar", flag, path], { cwd: unpack, env, timeout: 60_000 });
+    assert.equal(result.exitCode, 0, result.stderr.toString());
+    return result.stdout.toString();
+  };
+  const members = tar("-tzf").trimEnd().split("\n");
+  const entries = members.filter(entry => entry !== folder + "/" && entry !== folder + "/docs/");
+  assert.deepEqual(entries.sort(), expected.map(file => folder + "/" + file).sort());
+  tar("-xzf");
+  return Object.fromEntries(expected.map(file => {
+    const path = join(bundle, file);
+    const info = lstatSync(path);
+    assert(info.isFile(), file);
+    if (file === bin || file.endsWith(".sh")) assert(info.mode & 0o100, file + " is not executable");
+    return [file, readFileSync(path)];
+  }));
+}
 try {
-  mkdirSync(bundle);
+  mkdirSync(profile);
+  mkdirSync(unpack);
   const dist = join(import.meta.dir, "../../dist");
   const xpi = "thunder-mcp-" + version + ".xpi";
-  const source = "Thunder-MCP-" + version + "-source.zip";
-  const zipped = readFileSync(join(dist, pkg));
+  const archive = join(dist, pkg);
   const addon = readFileSync(join(dist, xpi));
-  const sources = readFileSync(join(dist, source));
-  assert.equal(readFileSync(join(dist, "SHA256SUMS.txt"), "utf8"),
-    [hash(zipped) + "  " + pkg, hash(addon) + "  " + xpi, hash(sources) + "  " + source].join("\n") + "\n");
-  const files = unzipSync(zipped);
+  const zipped = readFileSync(archive);
+  const checksums = [hash(zipped) + "  " + pkg];
+  const docs = ["README.md", "README.en.md", "CHANGELOG.md", "CHANGELOG.en.md",
+    "docs/architecture.md", "docs/architecture.en.md"];
+  const scripts = windows ? ["Install.cmd", "Uninstall.cmd"] : ["Install.sh", "Uninstall.sh"];
+  const expected = [...scripts, ...docs, "SHA256SUMS.txt", xpi, bin];
+  const files = windows ? unzipSync(zipped) : extractTar(archive, expected);
+  assert.deepEqual(Object.keys(files).sort(), expected.sort());
   assert.equal(hash(files[xpi]!), hash(addon));
   const addonFiles = unzipSync(addon);
   const addonManifest = JSON.parse(new TextDecoder().decode(addonFiles["manifest.json"]));
   assert.equal(addonManifest.version, version);
+  assert.equal(addonManifest.browser_specific_settings.gecko.id, host.extensionId);
   assert.equal(addonManifest.options_ui.open_in_tab, false);
   assert(addonFiles[addonManifest.options_ui.page]);
-  const tree = unzipSync(sources);
+  // Only the Windows build publishes the shared source and standalone XPI.
+  let tree: Record<string, Uint8Array> | undefined;
+  if (windows) {
+    const source = "Thunder-MCP-" + version + "-source.zip";
+    const sources = readFileSync(join(dist, source));
+    checksums.push(hash(addon) + "  " + xpi, hash(sources) + "  " + source);
+    tree = unzipSync(sources);
+    for (const path of ["package.json", "packages/server/package.json", "packages/protocol/package.json",
+      "packages/extension/package.json", "packages/extension/manifest.json"]) {
+      assert.equal(JSON.parse(new TextDecoder().decode(tree[path])).version, version, path);
+    }
+  }
+  assert.equal(readFileSync(join(dist, "SHA256SUMS.txt"), "utf8"), checksums.join("\n") + "\n");
   for (const locale of ["zh_CN", "en"]) {
     const path = "_locales/" + locale + "/messages.json";
     assert(addonFiles[path] && JSON.parse(new TextDecoder().decode(addonFiles[path])).extensionDescription.message);
-    assert.deepEqual(tree["packages/extension/" + path], addonFiles[path]);
+    if (tree) assert.deepEqual(tree["packages/extension/" + path], addonFiles[path]);
   }
-  for (const path of ["package.json", "packages/server/package.json", "packages/protocol/package.json",
-    "packages/extension/package.json", "packages/extension/manifest.json"]) {
-    assert.equal(JSON.parse(new TextDecoder().decode(tree[path])).version, version, path);
-  }
-  const docs = ["README.md", "README.en.md", "CHANGELOG.md", "CHANGELOG.en.md",
-    "docs/architecture.md", "docs/architecture.en.md"];
-  assert.deepEqual(Object.keys(files).sort(),
-    ["Install.cmd", "Uninstall.cmd", ...docs, "SHA256SUMS.txt", xpi, bin].sort());
   for (const path of docs) {
-    assert.deepEqual(tree[path], files[path], path);
+    if (tree) assert.deepEqual(tree[path], files[path], path);
     const text = new TextDecoder().decode(files[path]);
     const otherLanguage = path.endsWith(".en.md")
       ? path.replace(/\.en\.md$/, ".md") : path.replace(/\.md$/, ".en.md");
@@ -86,14 +124,17 @@ try {
       assert(files[posix.join(posix.dirname(path), target!)], path + " links to missing " + target);
     }
   }
-  mkdirSync(join(bundle, "docs"));
+  if (windows) mkdirSync(join(bundle, "docs"));
   const manifest = new TextDecoder().decode(files["SHA256SUMS.txt"]);
+  const digests: string[] = [];
   for (const [name, bytes] of Object.entries(files)) {
-    if (name !== "SHA256SUMS.txt") assert(manifest.includes(hash(bytes) + "  " + name));
-    writeFileSync(join(bundle, name), bytes, { flag: "wx" });
+    if (name !== "SHA256SUMS.txt") digests.push(hash(bytes) + "  " + name);
+    if (windows) writeFileSync(join(bundle, name), bytes, { flag: "wx" });
   }
+  assert.deepEqual(manifest.trimEnd().split("\n").sort(), digests.sort());
   assert.equal(run("--version").trim(), version);
   const first = run("install");
+  if (!windows) assert(lstatSync(host.executable).mode & 0o100, "Installed program lost its executable bit");
   const config = loadConfig(home);
   assert(!first.includes(config.pairingKey) && !first.includes(config.token));
   const registration = JSON.parse(readFileSync(host.manifestPath, "utf8"));
@@ -135,10 +176,12 @@ try {
     const ready = { state: "ready", port: config.port };
     assert.deepEqual(nativeMessage(discover), ready);
 
-    // Exercise a Windows alias even on volumes without 8.3 names. A separate
-    // copy of the same binary must still fail the executable identity check.
+    // A path alias must resolve to the installed executable. A separate
+    // copy of the same binary must still fail the identity check.
     const manifest = join(temp, name + ".json");
-    writeFileSync(manifest, JSON.stringify({ ...registration, path: toNamespacedPath(host.executable) }), { flag: "wx" });
+    const alias = windows ? toNamespacedPath(host.executable) : join(temp, "helper-alias");
+    if (!windows) symlinkSync(host.executable, alias);
+    writeFileSync(manifest, JSON.stringify({ ...registration, path: alias }), { flag: "wx" });
     assert.deepEqual(nativeMessage(discover, { manifest }), ready);
     writeFileSync(manifest, JSON.stringify({ ...registration, path: join(bundle, bin) }));
     assert.equal(nativeMessage(discover, { manifest }), null);
@@ -193,8 +236,10 @@ try {
   run("uninstall");
   assert(!existsSync(host.manifestPath));
   assert(!existsSync(join(app, bin)) && !existsSync(join(app, xpi)));
-  assert(config.token === loadConfig(home).token);
-  console.log("Windows release verified: checksums, install, reinstall, MCP status, native pairing, stdio setup and revocation, uninstall and config preservation.");
+  const preserved = loadConfig(home);
+  assert(config.token === preserved.token && config.pairingKey === preserved.pairingKey);
+  assert(existsSync(join(home, "extension.origin")));
+  console.log(`${system} ${process.arch} release verified: checksums, install, reinstall, MCP status, native pairing, stdio setup and revocation, uninstall and config preservation.`);
 } finally {
   if (existsSync(host.manifestPath)) unregisterNativeHost(host);
   assert(dirname(temp) === base && realpathSync(temp) === temp);

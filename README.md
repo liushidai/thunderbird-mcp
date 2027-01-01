@@ -9,15 +9,39 @@ Thunder MCP 让本机 MCP 客户端通过 stdio 或 Streamable HTTP 接入 Thund
 > [!WARNING]
 > **请勿将 Claude Desktop 接入邮箱。** 2026 年 12 月 15 日至 27 日，Anthropic 在[未充分告知用户](https://www.axios.com/2026/12/29/anthropic-backlash-claude-secret-tracking-tool)的情况下，对部分个人账户运行[设备检查](https://support.claude.com/en/articles/19289096-removing-a-fraud-prevention-test-from-claude)，采集 VPN 使用情况、磁盘加密状态等信息。我们认为这种做法严重侵犯用户隐私。
 
-## Windows x64 快速安装
+## 快速安装
+
+需要 Thunderbird 137 或更高版本，已在 Windows 上使用 Thunderbird 162.0 测试。请从 [GitHub Releases](https://github.com/liushidai/thunderbird-mcp/releases/latest) 下载适合本机的安装包。每个包都包含本机服务、配对助手和同一份 XPI 扩展，无需另装 Bun。
+
+| 系统与处理器 | 安装包 |
+|---|---|
+| Windows x64 | `Thunder-MCP-<版本号>-Windows-x64.zip` |
+| macOS，Apple 芯片 | `Thunder-MCP-<版本号>-macOS-arm64.tar.gz` |
+| macOS，Intel | `Thunder-MCP-<版本号>-macOS-x64.tar.gz` |
+| Linux，glibc，x86_64 | `Thunder-MCP-<版本号>-Linux-x64.tar.gz` |
+| Linux，glibc，aarch64 | `Thunder-MCP-<版本号>-Linux-arm64.tar.gz` |
+
+完整解压后，以运行 Thunderbird 的用户身份安装，保留解压目录供卸载使用。可用同一发布页的 `SHA256SUMS.txt` 核对下载文件。Windows 程序和 XPI 未签名，macOS 程序未经 Apple 开发者签名或公证。
+
+在 **Windows** 上，运行 `Install.cmd`，再启动 `%LOCALAPPDATA%\ThunderMCP\app-<版本号>\thunder-mcp.exe`。
+
+在 **macOS 和 Linux** 上，用终端进入解压后的 `Thunder-MCP-…` 目录，运行以下命令。
+
+```sh
+./Install.sh
+version=$(./thunder-mcp --version)
+"${THUNDER_MCP_HOME:-$HOME/.config/thunder-mcp}/app-$version/thunder-mcp"
+```
+
+保持服务窗口打开。服务仅监听本机回环地址，默认 `127.0.0.1:38173`。按 Ctrl+C 可停止服务。
+
+### 安装扩展并配对
 
 扩展设置和操作确认页默认使用简体中文。点击右上角的 **English** 或 **简体中文** 即可切换。两页共用语言设置，下次打开时保留上次选择。
 
-1. 从 [GitHub Releases](https://github.com/liushidai/thunderbird-mcp/releases/latest) 下载 `Thunder-MCP-<版本号>-Windows-x64.zip`，完整解压后运行 `Install.cmd`。它会将程序安装到 `%LOCALAPPDATA%\ThunderMCP\app-<版本号>`，并为当前用户注册 Thunderbird 本机配对助手。无需另装 Bun。请保留解压目录供卸载使用。
-2. 先运行安装目录内的 `thunder-mcp.exe`，保持窗口打开。服务仅监听本机回环地址，默认 `127.0.0.1:38173`。按 Ctrl+C 可停止服务。
-3. 在 Thunderbird 中打开“附加组件和主题”，从齿轮菜单选择“从文件安装附加组件”，选择同一目录内的 `thunder-mcp-<版本号>.xpi`。1.2.3 新增的 `nativeMessaging` 权限用于与配对助手通信。最低版本为 137，测试环境为 Windows 上的 Thunderbird 162.0。安装包和扩展均未签名。
-4. 打开 **附加组件和主题 → 扩展 → Thunder MCP**，点击「详细信息」旁的 **选项**（macOS 和 Linux 为 **首选项**）。需要更宽的界面时，点击 **在新标签页打开**。扩展会自动发现实际端口并验证本机服务。看到“等待配对”时，核对地址、阅读数据共享说明，点击 **允许配对**，等待“已连接”。无需输入端口、复制配对密钥或选择文件。服务离线时扩展会自动重试。
-5. 在 **MCP 接入** 中选择 `default` 或另一个已启用的客户端。**AI 快速配置** 默认仅用于 **当前项目**，也可切换到 **全局**，供当前用户的所有项目使用。点击 **复制提示词**，发给能执行本机命令且支持 stdio 的 AI 客户端。无需粘贴令牌或设置环境变量。
+1. 在 Thunderbird 中打开“附加组件和主题”，从齿轮菜单选择“从文件安装附加组件”，选择解压目录内的 `thunder-mcp-<版本号>.xpi`。扩展通过 `nativeMessaging` 与安装时注册的本机配对助手通信。
+2. 打开 **附加组件和主题 → 扩展 → Thunder MCP**，点击「详细信息」旁的 **选项**（macOS 和 Linux 为 **首选项**）。需要更宽的界面时，点击 **在新标签页打开**。扩展会自动发现实际端口并验证本机服务。看到“等待配对”时，核对地址、阅读数据共享说明，点击 **允许配对**，等待“已连接”。无需输入端口、复制配对密钥或选择文件。服务离线时扩展会自动重试。
+3. 在 **MCP 接入** 中选择 `default` 或另一个已启用的客户端。**AI 快速配置** 默认仅用于 **当前项目**，也可切换到 **全局**，供当前用户的所有项目使用。点击 **复制提示词**，发给能执行本机命令且支持 stdio 的 AI 客户端。无需粘贴令牌或设置环境变量。
 
 Thunderbird 负责邮箱登录。本机配置以明文保存凭据。客户端的模型提供方可能会处理工具返回的邮件和附件。只向可信客户端授权，**不要把令牌、配对密钥、配置文件或包含凭据的截图发到聊天中。**
 
@@ -28,7 +52,7 @@ Thunderbird 负责邮箱登录。本机配置以明文保存凭据。客户端�
 1. 使用 `default`，或在 **令牌管理** 中新增客户端，为每个应用分配独立令牌。新增客户端默认只读，初始未选择账户。勾选指定账户或“全部账户”后保存。只读也可下载附件。若需修改邮件，勾选“允许修改”，再到“邮件权限”开启对应操作。
 2. 在 **MCP 接入** 中选择客户端，复制提示词交给 AI。AI 用本机注册的配对助手执行 `mcp-config default`（其他客户端用其名称替换 `default`），将返回的 `command` 和 `args` 合并到 MCP 配置，再调用 `mail_status` 验证连接。
 
-Windows 安装包的助手是 `thunder-mcp.exe`，源码安装的助手是 `thunder-mcp-pairing`。助手从本机读取令牌，沿用所选客户端的权限。请保持本机服务运行。
+安装包中的 `thunder-mcp`（Windows 为 `thunder-mcp.exe`）兼作配对助手。源码安装使用独立助手 `thunder-mcp-pairing`。助手从本机读取令牌，沿用所选客户端的权限。请保持本机服务运行。
 
 **不要将本机路径或生成的配置提交到仓库。** 重置令牌、移除后重新添加客户端，或卸载配置所指向的程序版本后，请用当前安装的助手重新生成配置。
 
@@ -237,15 +261,15 @@ opencode mcp add thunder_mcp --url http://127.0.0.1:38173/mcp --header 'Authoriz
 默认私有目录为 Windows 的 `%LOCALAPPDATA%\ThunderMCP` 或其他平台的 `~/.config/thunder-mcp`。若通过 `THUNDER_MCP_HOME` 改用独立目录，安装或运行 `bun run setup` 时与启动服务时请使用同一目录，确保助手能找到相应的服务配置。
 
 - HTTP 401 时先到“令牌管理”确认令牌已启用，再检查令牌值、环境变量名和 `Bearer` 前缀。HTTP 403 时先检查“MCP 接入”是否已暂停，再核对地址是否为 `http://127.0.0.1:端口/mcp`。服务拒绝 URL 查询参数和网页来源。远程主机或容器中的 `127.0.0.1` 通常指向该环境自身。
-- “未找到服务”时，确认已用当前用户运行 1.2.3 或更新版本的 `Install.cmd`，源码安装则运行 `bun run setup`。单独安装 XPI 不会注册本机配对助手。“服务未启动”时，启动本机服务，保持扩展设置页可见，等待自动重试。
+- “未找到服务”时，确认已用当前用户运行 `Install.cmd`（Windows）或 `./Install.sh`（macOS 和 Linux），源码安装则运行 `bun run setup`。单独安装 XPI 不会注册本机配对助手。“服务未启动”时，启动本机服务，保持扩展设置页可见，等待自动重试。
 - `BRIDGE_OFFLINE` 表示尚未配对或扩展离线。已配对时，可在“本机服务”中点击“重新连接”。`VERSION_MISMATCH` 表示协议不兼容，请同步升级服务及 XPI。
 - 初次成功配对会生成 `extension.origin`。换用其他 Thunderbird 配置文件时，先在“本机服务”中点击“解除配对”。停止服务后，将该文件改名备份并重新配对。如果配对密钥泄露，另行备份移走 `config.json` 后重新安装或运行 `setup`，更新两端凭据。
 
 ## 升级与卸载
 
-升级前停止旧服务。运行新版安装包的 `Install.cmd`，启动新版本并在 Thunderbird 中直接安装新版 XPI。各版本程序分目录保存，安装不会覆盖现有密钥。**从 1.1.0 或 1.2.3 升级到 1.2.4 无需重新配对。** 这些版本都使用桥接协议 v6，默认授权规则不变。
+升级前停止旧服务。按上述步骤安装并启动新版，在 Thunderbird 中直接覆盖安装新版 XPI。各版本程序分目录保存，安装保留现有配置和密钥。若 stdio 客户端仍指向旧版程序，请在移除旧版前重新运行 **AI 快速配置**。
 
-卸载时先停止服务，解除配对并在 Thunderbird 移除扩展。运行原解压目录中的 `Uninstall.cmd` 移除对应版本程序并注销该版本的配对助手。配置与下载文件会保留，请按需另行处理。在客户端移除 MCP 配置和相关环境变量。
+完整卸载时，先停止服务，解除配对并在 Thunderbird 移除扩展。在原解压目录中运行 `Uninstall.cmd`（Windows）或 `./Uninstall.sh`（macOS 和 Linux），移除对应版本程序并注销该版本的配对助手。配置与下载文件会保留，请按需另行处理。在客户端移除 MCP 配置和相关环境变量。
 
 ## 从源码运行
 
@@ -272,6 +296,7 @@ mise exec -- bun run start
 | `bun test` | 运行不依赖真实邮箱的自动化测试 |
 | `bun run test:thunderbird` | 启动独立临时 Thunderbird 配置，验证扩展和 MCP。可用 `THUNDERBIRD_PATH` 指定程序路径 |
 | `bun run release:windows` | 在 Windows x64 生成发行 ZIP、源码 ZIP、独立程序、扩展和 SHA-256 清单，并执行隔离安装验收 |
+| `bun run release:unix` | 在 macOS 或 Linux 上为当前架构生成安装包和 SHA-256 清单，并执行隔离安装验收 |
 
 ## 自动发布
 
@@ -282,7 +307,7 @@ git tag -a v1.0.1 -m "Thunder MCP v1.0.1"
 git push origin v1.0.1
 ```
 
-[Release 工作流](https://github.com/liushidai/thunderbird-mcp/actions/workflows/release.yml) 从标签取得版本号，只在构建副本中同步各包和扩展清单。无需手动改版本号或配置额外令牌。Windows 构建通过类型检查、测试和安装验收后，发布任务会复核 SHA-256，生成发布说明并上传 Windows x64 ZIP、独立 XPI、带发布版本号的源码 ZIP 和 `SHA256SUMS.txt`。
+[Release 工作流](https://github.com/liushidai/thunderbird-mcp/actions/workflows/release.yml) 从标签取得版本号，只在构建副本中同步各包和扩展清单。无需手动改版本号或配置额外令牌。五种平台与架构组合分别在对应的运行环境中构建并验证安装包，使用同一份 XPI。全部通过后，发布任务复核 SHA-256，生成发布说明，并上传五个安装包、独立 XPI、源码 ZIP 和 `SHA256SUMS.txt`。
 
 如需试跑，在 **Actions → Release → Run workflow** 中输入示例标签。手动运行只构建和校验，可在运行页面下载产物。推送普通分支、删除标签和带预发布后缀的标签均不会发布。
 

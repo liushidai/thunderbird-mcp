@@ -2,6 +2,7 @@
 export function postMcp(port: number, token: string, data: object, headers: Record<string, string> = {}, path = "/mcp") {
   return fetch("http://127.0.0.1:" + port + path, {
     method: "POST",
+    proxy: false, redirect: "error",
     headers: {
       "Content-Type": "application/json",
       Accept: "application/json, text/event-stream",

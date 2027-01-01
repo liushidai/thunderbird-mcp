@@ -9,15 +9,39 @@ Thunder MCP connects local MCP clients to Thunderbird over stdio or Streamable H
 > [!WARNING]
 > **Do not connect Claude Desktop to your mailbox.** From December 15 to 27, 2026, Anthropic ran [device checks](https://support.claude.com/en/articles/19289096-removing-a-fraud-prevention-test-from-claude) on some personal accounts [without adequately informing users](https://www.axios.com/2026/12/29/anthropic-backlash-claude-secret-tracking-tool). It collected information including VPN use and disk encryption status. We consider this a serious violation of user privacy.
 
-## Quick start for Windows x64
+## Quick start
+
+Use Thunderbird 137 or later. We tested with Thunderbird 162.0 on Windows. Download the package for your machine from [GitHub Releases](https://github.com/liushidai/thunderbird-mcp/releases/latest). Each package includes the local server, pairing helper and the same XPI extension. You do not need to install Bun separately.
+
+| System and processor | Package |
+|---|---|
+| Windows x64 | `Thunder-MCP-<version>-Windows-x64.zip` |
+| macOS, Apple silicon | `Thunder-MCP-<version>-macOS-arm64.tar.gz` |
+| macOS, Intel | `Thunder-MCP-<version>-macOS-x64.tar.gz` |
+| Linux, glibc, x86_64 | `Thunder-MCP-<version>-Linux-x64.tar.gz` |
+| Linux, glibc, aarch64 | `Thunder-MCP-<version>-Linux-arm64.tar.gz` |
+
+Extract the entire archive and install it under the same account that runs Thunderbird. Keep the extracted folder for uninstallation. You can verify the download against `SHA256SUMS.txt` on the same release page. The Windows executable and XPI are unsigned. The macOS executable has no Apple Developer ID signature or notarization.
+
+On **Windows**, run `Install.cmd`, then start `%LOCALAPPDATA%\ThunderMCP\app-<version>\thunder-mcp.exe`.
+
+On **macOS and Linux**, open a terminal in the extracted `Thunder-MCP-…` directory and run the following commands.
+
+```sh
+./Install.sh
+version=$(./thunder-mcp --version)
+"${THUNDER_MCP_HOME:-$HOME/.config/thunder-mcp}/app-$version/thunder-mcp"
+```
+
+Leave the server window open. The server listens only on the loopback interface, at `127.0.0.1:38173` by default. Press Ctrl+C to stop it.
+
+### Install and pair the extension
 
 The extension opens in Simplified Chinese by default. Select **English** in the upper right corner of the settings or review page to switch to English. Both pages remember your choice. Select **简体中文** to switch back.
 
-1. Download `Thunder-MCP-<version>-Windows-x64.zip` from [GitHub Releases](https://github.com/liushidai/thunderbird-mcp/releases/latest). Extract the entire archive and run `Install.cmd`. It installs Thunder MCP in `%LOCALAPPDATA%\ThunderMCP\app-<version>` and registers a local Thunderbird pairing helper for the current user. You do not need to install Bun separately. Keep the extracted folder for uninstallation.
-2. Start `thunder-mcp.exe` from the installation folder first and leave the window open. The server listens only on the loopback interface, at `127.0.0.1:38173` by default. Press Ctrl+C to stop it.
-3. In Thunderbird, open **Add-ons and Themes**, choose **Install Add-on From File** from the gear menu, and select `thunder-mcp-<version>.xpi` in the same folder. Version 1.2.3 adds the `nativeMessaging` permission to communicate with the pairing helper. Thunder MCP requires Thunderbird 137 or later and has been tested with Thunderbird 162.0 on Windows. Both the installation package and the extension are unsigned.
-4. Go to **Add-ons and Themes → Extensions → Thunder MCP**. Next to **Details**, select **Options** (**Preferences** on macOS and Linux). Choose **Open in new tab** for a separate view. The extension discovers the port and verifies the local server automatically. When you see **等待配对** (Ready to pair), check the address, read the data sharing notice, click **允许配对** (Allow pairing), and wait for **已连接** (Connected). You don’t need to enter the port, copy a pairing key, or select a file. The extension retries automatically while the server is offline.
-5. In **MCP access**, select `default` or another client with an enabled token. **AI quick setup** defaults to **Current project**. Choose **Global** for all projects under your user account. Click **Copy prompt** and send it to an AI client that supports stdio and can run local commands. You don’t need to paste a token or set an environment variable.
+1. In Thunderbird, open **Add-ons and Themes**, choose **Install Add-on From File** from the gear menu, and select `thunder-mcp-<version>.xpi` in the extracted folder. The extension uses `nativeMessaging` to communicate with the local helper registered during installation.
+2. Go to **Add-ons and Themes → Extensions → Thunder MCP**. Next to **Details**, select **Options** (**Preferences** on macOS and Linux). Choose **Open in new tab** for a separate view. The extension discovers the port and verifies the local server automatically. When you see **等待配对** (Ready to pair), check the address, read the data sharing notice, click **允许配对** (Allow pairing), and wait for **已连接** (Connected). You don’t need to enter the port, copy a pairing key, or select a file. The extension retries automatically while the server is offline.
+3. In **MCP access**, select `default` or another client with an enabled token. **AI quick setup** defaults to **Current project**. Choose **Global** for all projects under your user account. Click **Copy prompt** and send it to an AI client that supports stdio and can run local commands. You don’t need to paste a token or set an environment variable.
 
 Thunderbird handles mailbox sign-in. The local configuration stores credentials in plain text. Your client’s model provider may process mail and attachments returned by tools. Grant access only to clients you trust. **Never paste tokens, pairing keys, configuration files, or screenshots containing credentials into a chat.**
 
@@ -28,7 +52,7 @@ Administrators manage access in the paired Thunderbird extension’s settings. Y
 1. Use `default` or add a client under **Tokens** to give each app its own token. New clients start with read-only access and no accounts selected. Choose the accounts to share or select **All accounts**, then save. Read-only access includes attachment downloads. To allow changes, select **Allow changes** and enable the corresponding actions in **Mail permissions**.
 2. In **MCP access**, select the client and copy the prompt to your AI tool. The prompt asks the AI to run the registered local pairing helper with `mcp-config default` (substituting the selected client’s name for `default`), merge the returned `command` and `args` into the MCP configuration, then check the connection with `mail_status`.
 
-The Windows package uses `thunder-mcp.exe` as the helper. Source builds use `thunder-mcp-pairing`. The helper reads the token locally and uses the selected client’s existing permissions. Keep the local server running.
+In the release packages, `thunder-mcp` (`thunder-mcp.exe` on Windows) also serves as the pairing helper. Source builds use a separate `thunder-mcp-pairing` helper. The helper reads the token locally and uses the selected client’s existing permissions. Keep the local server running.
 
 **Keep local paths and generated settings out of version control.** Regenerate the configuration with the installed helper after resetting a token, removing and recreating a client, or uninstalling the program version referenced by the configuration.
 
@@ -237,15 +261,15 @@ Open **Tokens** to manage credentials and permissions for `default` and up to 32
 The private data directory defaults to `%LOCALAPPDATA%\ThunderMCP` on Windows and `~/.config/thunder-mcp` on other platforms. If you set `THUNDER_MCP_HOME`, use the same directory for installation or `bun run setup` and for launching the server so the helper can locate the right configuration.
 
 - For HTTP 401, open **Tokens** and check that the token is enabled, then check the token value, variable name, and `Bearer` prefix. For HTTP 403, check whether MCP access is paused, then verify the exact URL, `http://127.0.0.1:<port>/mcp`. The server rejects URL query parameters and requests from web page origins. In a remote host or container, `127.0.0.1` usually refers to that environment.
-- For **Service not found**, check that you ran `Install.cmd` from version 1.2.3 or later under the current user account, or `bun run setup` for a source build. Installing the XPI alone does not register the local pairing helper. For **Service offline**, start the local server and keep the extension settings visible while it retries.
+- For **Service not found**, check that you ran `Install.cmd` (Windows) or `./Install.sh` (macOS and Linux) under the current user account, or `bun run setup` for a source build. Installing the XPI alone does not register the local pairing helper. For **Service offline**, start the local server and keep the extension settings visible while it retries.
 - `BRIDGE_OFFLINE` means the extension is offline or has yet to pair. If already paired, try **Local service → Reconnect**. `VERSION_MISMATCH` means the extension and server use incompatible protocol versions. Upgrade the server and XPI together.
 - The first successful pairing creates `extension.origin`. To switch Thunderbird profiles, select **Local service → Unpair** in the old profile, stop the server, rename this file to keep a backup, then pair again. If the pairing key is exposed, move `config.json` to a separate backup location, reinstall or run `setup`, and update the credentials in both the extension and the MCP client.
 
 ## Upgrade and uninstall
 
-To upgrade, stop the old server. Run `Install.cmd` from the new package, start the new server, and install the new XPI over the existing extension in Thunderbird. Each version has its own directory. Installation preserves your existing credentials. **Upgrading from 1.1.0 or 1.2.3 to 1.2.4 preserves your pairing.** These versions use bridge protocol v6 and have the same default permissions.
+To upgrade, stop the old server. Follow the steps above to install and start the new server, then install the new XPI over the existing extension in Thunderbird. Each version has its own directory. Installation preserves your configuration and credentials. If your stdio client still points to the old executable, run **AI quick setup** again before removing that version.
 
-To uninstall, stop the server, unpair the extension, and remove it from Thunderbird. Run `Uninstall.cmd` from the original extracted folder to remove that version of the program and unregister its pairing helper. Configuration and downloaded files remain on disk. Remove them separately if you no longer need them. Remove the MCP configuration from your client and delete any associated environment variables.
+To uninstall completely, stop the server, unpair the extension, and remove it from Thunderbird. Run `Uninstall.cmd` (Windows) or `./Uninstall.sh` (macOS and Linux) from the original extracted folder to remove that version of the program and unregister its pairing helper. Configuration and downloaded files remain on disk. Remove them separately if you no longer need them. Remove the MCP configuration from your client and delete any associated environment variables.
 
 ## Run from source
 
@@ -272,6 +296,7 @@ The following development commands assume mise is active in your terminal.
 | `bun test` | Run automated tests without a real mailbox. |
 | `bun run test:thunderbird` | Launch Thunderbird with an isolated temporary profile to test the extension and MCP. Set `THUNDERBIRD_PATH` to specify the executable. |
 | `bun run release:windows` | On Windows x64, build the release ZIP, source ZIP, standalone executable, extension, and SHA-256 manifest, then verify installation in an isolated environment. |
+| `bun run release:unix` | On macOS or Linux, build the installer archive and SHA-256 manifest for the current architecture, then verify installation in an isolated environment. |
 
 ## Automated releases
 
@@ -282,7 +307,7 @@ git tag -a v1.0.1 -m "Thunder MCP v1.0.1"
 git push origin v1.0.1
 ```
 
-The [Release workflow](https://github.com/liushidai/thunderbird-mcp/actions/workflows/release.yml) reads the version from the tag and updates the packages and extension manifest only in the build copy. No manual version changes or extra tokens are required. Once the Windows build passes type checks, tests, and installation checks, the publishing job verifies the SHA-256 checksums, generates release notes, and uploads the Windows x64 ZIP, standalone XPI, source ZIP with the release version, and `SHA256SUMS.txt`.
+The [Release workflow](https://github.com/liushidai/thunderbird-mcp/actions/workflows/release.yml) reads the version from the tag and updates the packages and extension manifest only in the build copy. No manual version changes or extra tokens are required. Native runners build and test each of the five packages with the same XPI. Once all five pass, the publishing job verifies the SHA-256 checksums, generates release notes and uploads the five packages, standalone XPI, versioned source ZIP and `SHA256SUMS.txt`.
 
 For a dry run, enter an example tag under **Actions → Release → Run workflow**. Manual runs only build and verify the artifacts. You can download them from the workflow run page. Branch pushes, tag deletions, and tags with prerelease suffixes do not publish releases.
 

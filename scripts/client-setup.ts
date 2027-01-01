@@ -27,7 +27,7 @@ export function resolveClient(config: Config, ref: string) {
   return client;
 }
 
-// Both the Windows installer and source installs register a versioned helper.
+// Both desktop packages and source installs register a versioned helper.
 // Never take a config directory, URL, token or shell fragment from the MCP entry.
 export async function runClientCommand() {
   const [command, arg, ...extra] = process.argv.slice(2);
