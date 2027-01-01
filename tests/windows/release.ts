@@ -1,7 +1,7 @@
 // Run the actual installer and compiled server with isolated data and a random loopback port.
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { join, dirname } from "node:path";
+import { join, dirname, posix } from "node:path";
 import { tmpdir } from "node:os";
 import { unzipSync } from "fflate";
 import { version } from "../../package.json";
@@ -40,8 +40,21 @@ try {
     "packages/extension/package.json", "packages/extension/manifest.json"]) {
     assert.equal(JSON.parse(new TextDecoder().decode(tree[path])).version, version, path);
   }
+  const docs = ["README.md", "README.en.md", "CHANGELOG.md", "CHANGELOG.en.md",
+    "docs/architecture.md", "docs/architecture.en.md"];
   assert.deepEqual(Object.keys(files).sort(),
-    ["Install.cmd", "Uninstall.cmd", "README.md", "CHANGELOG.md", "SHA256SUMS.txt", xpi, bin].sort());
+    ["Install.cmd", "Uninstall.cmd", ...docs, "SHA256SUMS.txt", xpi, bin].sort());
+  for (const path of docs) {
+    assert.deepEqual(tree[path], files[path], path);
+    const text = new TextDecoder().decode(files[path]);
+    const otherLanguage = path.endsWith(".en.md")
+      ? path.replace(/\.en\.md$/, ".md") : path.replace(/\.md$/, ".en.md");
+    assert(text.includes("](" + posix.basename(otherLanguage) + ")"), path + " lacks a language switch");
+    for (const [, target] of text.matchAll(/\]\(([^):#]+\.md)\)/g)) {
+      assert(files[posix.join(posix.dirname(path), target!)], path + " links to missing " + target);
+    }
+  }
+  mkdirSync(join(bundle, "docs"));
   const manifest = new TextDecoder().decode(files["SHA256SUMS.txt"]);
   for (const [name, bytes] of Object.entries(files)) {
     if (name !== "SHA256SUMS.txt") assert(manifest.includes(hash(bytes) + "  " + name));

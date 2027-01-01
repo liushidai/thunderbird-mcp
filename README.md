@@ -1,5 +1,7 @@
 # Thunder MCP
 
+**简体中文** | [English](README.en.md)
+
 Thunder MCP 将本机 Thunderbird 接入支持 Streamable HTTP 的 MCP 客户端。可查询和阅读邮件、下载单个附件、整理邮件、创建和回复草稿。**所有邮件修改和发送都需要在 Thunderbird 确认。** 初始配对允许读取和下载，修改、草稿和发送分别授权。没有永久删除或清空垃圾箱的工具。
 
 ## Windows x64 快速安装

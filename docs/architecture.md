@@ -1,5 +1,9 @@
 # Thunder MCP 1.0 架构
 
+**简体中文** | [English](architecture.en.md)
+
+[使用指南](../README.md) · [版本记录](../CHANGELOG.md)
+
 ## 运行边界
 
 每个本机用户运行一个 Bun 进程，支持多个 MCP 客户端。一个服务只配对一个 Thunderbird 配置文件。扩展主动发起 WebSocket 连接，所有邮件操作均由 Thunderbird 的 MailExtension API 执行。服务无需 IMAP 或 SMTP 密码。
