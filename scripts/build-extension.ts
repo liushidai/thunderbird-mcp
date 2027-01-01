@@ -31,6 +31,10 @@ for (const [source, target] of [
   files[target] = new Uint8Array(await build.outputs[0]!.arrayBuffer());
 }
 files["manifest.json"] = await readFile(join(root, "manifest.json"));
+for (const locale of ["zh_CN", "en"]) {
+  const path = "_locales/" + locale + "/messages.json";
+  files[path] = await readFile(join(root, path));
+}
 for (const name of ["index.html", "style.css"]) {
   files["options/" + name] = await readFile(join(root, "src/ui/options", name));
   files["review/" + name] = await readFile(join(root, "src/ui/review", name));

@@ -3,6 +3,7 @@ import type { AdminCommand, DiscoveryState } from "@thunder-mcp/protocol";
 import type { ConfirmationAction, ConfirmationPolicy } from "./confirmation";
 
 export const CONSENT_VERSION = 4;
+export const OPTIONS_PAGE = "options/index.html";
 export const DRAFT_PERMISSIONS = ["compose", "compose.save"] as const;
 export const OPTIONAL_PERMISSIONS = [
   "messagesMove", "messagesUpdate", ...DRAFT_PERMISSIONS, "compose.send", "messagesDelete",

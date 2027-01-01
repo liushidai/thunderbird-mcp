@@ -15,9 +15,9 @@ The extension opens in Simplified Chinese by default. Select **English** in the 
 
 1. Download `Thunder-MCP-<version>-Windows-x64.zip` from [GitHub Releases](https://github.com/liushidai/thunderbird-mcp/releases/latest). Extract the entire archive and run `Install.cmd`. It installs Thunder MCP in `%LOCALAPPDATA%\ThunderMCP\app-<version>` and registers a local Thunderbird pairing helper for the current user. You do not need to install Bun separately. Keep the extracted folder for uninstallation.
 2. Start `thunder-mcp.exe` from the installation folder first and leave the window open. The server listens only on the loopback interface, at `127.0.0.1:38173` by default. Press Ctrl+C to stop it.
-3. In Thunderbird, open **Add-ons and Themes**, choose **Install Add-on From File** from the gear menu, and select `thunder-mcp-<version>.xpi` in the same folder. Version 1.2.0 adds the `nativeMessaging` permission to communicate with the pairing helper. Thunder MCP requires Thunderbird 137 or later and has been tested with Thunderbird 162.0 on Windows. Both the installation package and the extension are unsigned.
-4. Open the Thunder MCP extension settings. The extension discovers the port and verifies the local server automatically. When you see **等待配对** (Ready to pair), check the address, read the data sharing notice, click **允许配对** (Allow pairing), and wait for **已连接** (Connected). You don’t need to enter the port, copy a pairing key, or select a file. The extension retries automatically while the server is offline.
-5. In **MCP access**, select `default` or add a client. **AI quick setup** defaults to **Current project**. Choose **Global** for all projects under your user account. Click **Copy prompt** and send it to an AI client that supports stdio and can run local commands. You don’t need to paste a token or set an environment variable.
+3. In Thunderbird, open **Add-ons and Themes**, choose **Install Add-on From File** from the gear menu, and select `thunder-mcp-<version>.xpi` in the same folder. Version 1.2.3 adds the `nativeMessaging` permission to communicate with the pairing helper. Thunder MCP requires Thunderbird 137 or later and has been tested with Thunderbird 162.0 on Windows. Both the installation package and the extension are unsigned.
+4. Go to **Add-ons and Themes → Extensions → Thunder MCP**. Next to **Details**, select **Options** (**Preferences** on macOS and Linux). Choose **Open in new tab** for a separate view. The extension discovers the port and verifies the local server automatically. When you see **等待配对** (Ready to pair), check the address, read the data sharing notice, click **允许配对** (Allow pairing), and wait for **已连接** (Connected). You don’t need to enter the port, copy a pairing key, or select a file. The extension retries automatically while the server is offline.
+5. In **MCP access**, select `default` or another client with an enabled token. **AI quick setup** defaults to **Current project**. Choose **Global** for all projects under your user account. Click **Copy prompt** and send it to an AI client that supports stdio and can run local commands. You don’t need to paste a token or set an environment variable.
 
 Thunderbird handles mailbox sign-in. The local configuration stores credentials in plain text. Your client’s model provider may process mail and attachments returned by tools. Grant access only to clients you trust. **Never paste tokens, pairing keys, configuration files, or screenshots containing credentials into a chat.**
 
@@ -25,8 +25,8 @@ Thunderbird handles mailbox sign-in. The local configuration stores credentials 
 
 Administrators manage access in the paired Thunderbird extension’s settings. You can leave the local server’s `config.json` alone. MCP tools cannot manage tokens or permissions.
 
-1. **Choose a client.** In **MCP access**, use `default` or select **Add client** to give each app its own token. New clients start with read-only access and no accounts selected. Choose the accounts to share or select **All accounts**, then save. Read-only access includes attachment downloads. To allow changes, select **Allow changes** and enable the corresponding actions in **Mail permissions**.
-2. **Ask AI to configure the client.** The prompt asks the AI to run the registered local pairing helper with `mcp-config default` (substituting the selected client’s name for `default`), merge the returned `command` and `args` into the MCP configuration, then check the connection with `mail_status`.
+1. Use `default` or add a client under **Tokens** to give each app its own token. New clients start with read-only access and no accounts selected. Choose the accounts to share or select **All accounts**, then save. Read-only access includes attachment downloads. To allow changes, select **Allow changes** and enable the corresponding actions in **Mail permissions**.
+2. In **MCP access**, select the client and copy the prompt to your AI tool. The prompt asks the AI to run the registered local pairing helper with `mcp-config default` (substituting the selected client’s name for `default`), merge the returned `command` and `args` into the MCP configuration, then check the connection with `mail_status`.
 
 The Windows package uses `thunder-mcp.exe` as the helper. Source builds use `thunder-mcp-pairing`. The helper reads the token locally and uses the selected client’s existing permissions. Keep the local server running.
 
@@ -34,7 +34,7 @@ The Windows package uses `thunder-mcp.exe` as the helper. Source builds use `thu
 
 ### Manual HTTP setup
 
-To use Streamable HTTP directly, expand **Manual setup**, choose a template and copy the command or configuration. Run the client on the same computer and preserve existing servers. Use the table below to choose the credential format your client expects. Templates omit actual tokens.
+In **MCP access**, expand **Manual setup**, choose a template and copy the command or configuration. Templates omit actual tokens. Open **Tokens** to copy the matching client’s credentials. Run the client on the same computer and preserve existing servers.
 
 | Client field | What to copy from the extension |
 |---|---|
@@ -210,22 +210,26 @@ Click **Restore confirmation** for one action or **Restore all confirmations** i
 
 ## Manage access and troubleshoot connections
 
-Under **MCP access**, click **Pause access** to block all clients from `/mcp`. You can still manage tokens and click **Resume access** to restore connectivity.
+Open **Tokens** to manage credentials and permissions for `default` and up to 32 additional clients. Update the server, helper and extension together. Older helpers cannot read configurations with per-token switches. Run AI quick setup again if a stdio client still points to an older executable.
 
-- **Scope and changes.** Select a client and click **Manage client**. Choose up to 100 specific accounts or select **All accounts** to include accounts added later. On a fresh installation, `default` can access all accounts and request changes. The extension still enforces its permissions and confirmation settings. Turning off **Allow changes** hides tools for modifying mail, drafting, and sending.
-- **Tokens.** The `default` client and up to 32 additional clients each have a separate token. If a token leaks, open **Manage client**, expand the token settings at the bottom and click **Reset token** to immediately invalidate the old token. Regenerate the stdio configuration or update the HTTP credential field or environment variable, then restart the client. **Remove client** is available only for additional clients. Be mindful of clipboard history and cross-device sync.
+- When you **copy** the raw token or Bearer value, be mindful of clipboard history and cross-device sync.
+- **Disabling** a token blocks access over both HTTP and stdio. Enabling it again restores access with the same credentials and configuration unless you reset the token.
+- **Resetting** immediately invalidates the old token. Disabled tokens stay disabled. If a token leaks, reset it, regenerate the stdio configuration or update the HTTP credentials or environment variable, then restart the client.
+- **Deleting** a token also removes the associated client configuration. Mail is unaffected. You can disable `default`, but you cannot delete it.
+- To **pause all clients**, select **MCP access → Pause access**. You can still manage tokens while access is paused. **Resume access** only restores access for enabled tokens.
+- **Scope and changes.** Edit client permissions under **Tokens**. Choose up to 100 specific accounts or select **All accounts** to include accounts added later. On a fresh installation, `default` can access all accounts and request changes. The extension still enforces its permissions and confirmation settings. Turning off **Allow changes** hides tools for modifying mail, drafting, and sending.
 - **Immediate effect.** Successfully saving a change to MCP access, clients, tokens, or account permissions resets the current mail session without restarting the local server. Existing message references, cursors, draft sending eligibility, and pending reviews expire. Search again for fresh references. If an operation had already started, check its outcome before taking further action.
 
 The private data directory defaults to `%LOCALAPPDATA%\ThunderMCP` on Windows and `~/.config/thunder-mcp` on other platforms. If you set `THUNDER_MCP_HOME`, use the same directory for installation or `bun run setup` and for launching the server so the helper can locate the right configuration.
 
-- For HTTP 401, check the token, variable name, and `Bearer` prefix. For HTTP 403, check whether MCP access is paused, then verify the exact URL, `http://127.0.0.1:<port>/mcp`. The server rejects URL query parameters and requests from web page origins. In a remote host or container, `127.0.0.1` usually refers to that environment.
-- For **Service not found**, check that you ran `Install.cmd` from version 1.2.0 or later under the current user account, or `bun run setup` for a source build. Installing the XPI alone does not register the local pairing helper. For **Service offline**, start the local server and keep the extension settings visible while it retries.
+- For HTTP 401, open **Tokens** and check that the token is enabled, then check the token value, variable name, and `Bearer` prefix. For HTTP 403, check whether MCP access is paused, then verify the exact URL, `http://127.0.0.1:<port>/mcp`. The server rejects URL query parameters and requests from web page origins. In a remote host or container, `127.0.0.1` usually refers to that environment.
+- For **Service not found**, check that you ran `Install.cmd` from version 1.2.3 or later under the current user account, or `bun run setup` for a source build. Installing the XPI alone does not register the local pairing helper. For **Service offline**, start the local server and keep the extension settings visible while it retries.
 - `BRIDGE_OFFLINE` means the extension is offline or has yet to pair. If already paired, try **Local service → Reconnect**. `VERSION_MISMATCH` means the extension and server use incompatible protocol versions. Upgrade the server and XPI together.
 - The first successful pairing creates `extension.origin`. To switch Thunderbird profiles, select **Local service → Unpair** in the old profile, stop the server, rename this file to keep a backup, then pair again. If the pairing key is exposed, move `config.json` to a separate backup location, reinstall or run `setup`, and update the credentials in both the extension and the MCP client.
 
 ## Upgrade and uninstall
 
-To upgrade, stop the old server. Run `Install.cmd` from the new package, start the new server, and install the new XPI in Thunderbird. Each version has its own directory. Installation preserves your existing credentials. **Upgrading from 1.1.0 to 1.2.0 preserves your pairing.** Both versions use bridge protocol v6 and have the same default permissions.
+To upgrade, stop the old server. Run `Install.cmd` from the new package, start the new server, and install the new XPI in Thunderbird. Each version has its own directory. Installation preserves your existing credentials. **Upgrading from 1.1.0 to 1.2.3 preserves your pairing.** Both versions use bridge protocol v6 and have the same default permissions.
 
 To uninstall, stop the server, unpair the extension, and remove it from Thunderbird. Run `Uninstall.cmd` from the original extracted folder to remove that version of the program and unregister its pairing helper. Configuration and downloaded files remain on disk. Remove them separately if you no longer need them. Remove the MCP configuration from your client and delete any associated environment variables.
 

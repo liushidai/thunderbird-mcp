@@ -3,6 +3,8 @@ import { runInNewContext } from "node:vm";
 import { join } from "node:path";
 import { nonce, type AdminCommand } from "@thunder-mcp/protocol";
 import { Access } from "../../packages/server/src/access";
+import manifest from "../../packages/extension/manifest.json";
+import { OPTIONS_PAGE } from "../../packages/extension/src/settings";
 import { connectionTemplate } from "../../packages/extension/src/ui/options/templates";
 
 test("initial pairing contains a single explicit action with no fields or file upload", async () => {
@@ -56,7 +58,7 @@ class Node {
   addEventListener(name: string, fn: (event: { isTrusted: boolean }) => void) { this.listeners[name] = fn; }
 }
 
-test("paired settings gate credential access and can edit, pause, rotate and remove real client records", async () => {
+async function setupAccessPage(legacy = false, inTab = false) {
   const script = await Bun.build({ entrypoints: [
     join(import.meta.dir, "../../packages/extension/src/ui/options/index.ts"),
   ], format: "iife", target: "browser", throw: true });
@@ -75,15 +77,22 @@ test("paired settings gate credential access and can edit, pause, rotate and rem
   const options = { port: 43210, token: nonce(), pairingKey: nonce() };
   const service = new Access(options);
   const commands: AdminCommand[] = [];
+  const opened: string[] = [];
   const messenger = {
+    tabs: {
+      getCurrent: async () => inTab ? { id: 42 } : undefined,
+      create: async ({ url }: { url: string }) => { opened.push(url); },
+    },
     permissions: { getAll: async () => ({ permissions: [] }) },
     accounts: { list: async () => [{ id: "account1", name: "Sample" }] },
     runtime: {
       getManifest: () => ({ version: "1.1.0" }),
+      getURL: (path: string) => "moz-extension://fixture/" + path,
       sendMessage: async (action: {type: string; command: AdminCommand}) => {
         if (action.type === "status") return { paired: true, port: options.port, state: "connected" };
         if (action.type !== "access") throw new Error("Unexpected settings message");
         commands.push(action.command);
+        if (legacy && action.command.action === "listTokens") return { ok: false, code: "INVALID" };
         return service.execute(action.command);
       },
     },
@@ -101,7 +110,27 @@ test("paired settings gate credential access and can edit, pause, rotate and rem
     await Bun.sleep(0);
   };
   await Bun.sleep(0);
-  expect(commands).toEqual([{ action: "list" }]);
+  return { nodes, node, commands, click, copied, options, service, document, window, navigator, opened };
+}
+
+test("the Add-ons Manager has an inline options tab and a shortcut to the same standalone page", async () => {
+  expect(manifest.options_ui).toMatchObject({ page: OPTIONS_PAGE, open_in_tab: false });
+  const inline = await setupAccessPage();
+  expect(inline.node("open-in-tab").hidden).toBe(false);
+  await inline.click("open-in-tab", false);
+  expect(inline.opened).toEqual([]);
+  await inline.click("open-in-tab");
+  expect(inline.opened).toEqual(["moz-extension://fixture/options/index.html"]);
+  expect(inline.commands).toEqual([{ action: "listTokens" }]);
+  const tab = await setupAccessPage(false, true);
+  expect(tab.node("open-in-tab").hidden).toBe(true);
+  await tab.click("open-in-tab");
+  expect(tab.opened).toEqual([]);
+});
+
+test("paired settings gate credential access and can edit, pause, rotate and remove real client records", async () => {
+  const { nodes, node, commands, click, copied, options, service, document, window, navigator } = await setupAccessPage();
+  expect(commands).toEqual([{ action: "listTokens" }]);
   expect(node("client-list").value).toBe("default");
   expect(node("endpoint").textContent).toBe("http://127.0.0.1:43210/mcp");
   expect(node("access-notice").hidden).toBe(true);
@@ -127,7 +156,15 @@ test("paired settings gate credential access and can edit, pause, rotate and rem
   await click("copy-prompt");
   expect(copied.pop()).toBe(node("setup-prompt").textContent);
   expect(node("access-message").textContent).toContain("全局配置提示词已复制");
-  expect(commands).toEqual([{ action: "list" }]);
+  expect(commands).toEqual([{ action: "listTokens" }]);
+  expect(node("view-tokens").hidden).toBe(true);
+  await click("copy-token");
+  await click("go-tokens");
+  expect(node("view-tokens").hidden).toBe(false);
+  expect(node("token-name").textContent).toBe("default");
+  expect(node("remove-client").hidden).toBe(true);
+  expect(node("token-delete").hidden).toBe(true);
+  await click("remove-client");
   await click("copy-token", false);
   navigator.userActivation.isActive = false;
   await click("copy-token");
@@ -140,6 +177,7 @@ test("paired settings gate credential access and can edit, pause, rotate and rem
   expect(copied.pop() === options.token).toBe(true);
   await click("copy-bearer");
   expect(copied.pop() === "Bearer " + options.token).toBe(true);
+  await click("tab-access");
   await click("copy-setup");
   expect(copied.pop()).toContain("<TOKEN>");
   node("setup-format").value = "codex";
@@ -149,9 +187,9 @@ test("paired settings gate credential access and can edit, pause, rotate and rem
   await click("copy-setup");
   expect(copied.pop()).toBe(connectionTemplate("codex", options.port, "default").text);
   expect([...nodes.values()].some(n => (n.textContent + n.value).includes(options.token))).toBe(false);
+  await click("tab-tokens");
   await click("new-client");
-  expect(node("client-danger").hidden).toBe(true);
-  expect(node("selected-client").hidden).toBe(true);
+  expect(node("token-manager").hidden).toBe(true);
   expect(node("client-writes").checked).toBe(false);
   expect(node("scope-all").checked).toBe(false);
   node("client-id").value = "work";
@@ -160,7 +198,7 @@ test("paired settings gate credential access and can edit, pause, rotate and rem
   const template = node("setup-preview").textContent;
   await click("tab-permissions");
   await click("language");
-  await click("tab-access");
+  await click("tab-tokens");
   expect(node("client-editor").hidden).toBe(false);
   expect(node("copy-setup-label").textContent).toBe("Copy command");
   expect(document.documentElement.lang).toBe("en");
@@ -184,22 +222,26 @@ test("paired settings gate credential access and can edit, pause, rotate and rem
   await click("language");
   expect(node("client-summary").textContent).toBe("只读 · 1 个账户");
   expect(node("client-list").value).toBe("work");
+  expect(node("token-name").textContent).toBe("work");
+  expect(node("remove-client").hidden).toBe(false);
+  expect(node("default-protected").hidden).toBe(true);
   const prior = service.clients[1]!.token;
   expect(node("setup-preview").textContent).toContain("THUNDER_MCP_TOKEN_WORK");
   await click("edit-client");
-  expect(node("client-danger").hidden).toBe(false);
+  expect(node("token-manager").hidden).toBe(true);
   expect(node("client-id").disabled).toBe(true);
   expect(node("account-list").children[0]!.children[0]!.checked).toBe(true);
   node("client-writes").checked = true;
   await click("save-client");
   expect(service.clients[1]!.allowChanges).toBe(true);
-  await click("edit-client");
+  expect(node("token-manager").hidden).toBe(false);
   window.confirm = () => false;
   await click("rotate-token");
   expect(service.clients[1]!.token === prior).toBe(true);
   window.confirm = () => true;
   await click("rotate-token");
   expect(service.clients[1]!.token !== prior).toBe(true);
+  await click("tab-access");
   await click("toggle-access");
   expect(service.enabled).toBe(false);
   expect(node("access-notice").hidden).toBe(false);
@@ -207,8 +249,83 @@ test("paired settings gate credential access and can edit, pause, rotate and rem
   await click("toggle-access");
   expect(service.enabled).toBe(true);
   expect(node("access-notice").hidden).toBe(true);
-  await click("edit-client");
+  await click("go-tokens");
+  window.confirm = () => false;
+  await click("remove-client");
+  expect(service.clients).toHaveLength(2);
+  window.confirm = () => true;
   await click("remove-client");
   expect(service.clients).toHaveLength(1);
+  expect(node("token-name").textContent).toBe("default");
   expect(node("remove-client").hidden).toBe(true);
+});
+
+test("token controls preserve selection, independent disabled states and the default token", async () => {
+  const { node, commands, click, copied, window, options, service } = await setupAccessPage();
+  await click("tab-tokens");
+  expect(node("token-state").textContent).toBe("已启用");
+  expect(node("toggle-token").textContent).toBe("禁用令牌");
+  await click("toggle-token", false);
+  window.confirm = () => false;
+  await click("toggle-token");
+  expect(commands).toHaveLength(1);
+  window.confirm = () => true;
+  await click("toggle-token");
+  expect(service.enabledClients).toHaveLength(0);
+  expect(service.enabled).toBe(true);
+  expect(node("token-state").textContent).toBe("已禁用");
+  expect(node("access-token-state").textContent).toBe("已禁用");
+  expect(node("toggle-token").textContent).toBe("启用令牌");
+  expect(node("copy-prompt").disabled).toBe(true);
+  expect(node("setup-prompt").textContent).not.toContain("mcp-config");
+  expect(node("token-list").textContent).not.toContain(options.token);
+  await click("copy-token");
+  expect(copied.pop() === options.token).toBe(true);
+  await click("language");
+  expect(node("token-state").textContent).toBe("Disabled");
+  expect(node("toggle-token").textContent).toBe("Enable token");
+  expect(commands.filter(c => c.action === "token")).toHaveLength(1);
+  await click("toggle-token");
+  expect(service.enabledClients[0]!.token === options.token).toBe(true);
+  expect(node("copy-prompt").disabled).toBe(false);
+  await click("new-client");
+  node("client-id").value = "work";
+  await click("save-client");
+  expect(node("token-list").children).toHaveLength(2);
+  await click("toggle-token");
+  await click("rotate-token");
+  expect(node("token-name").textContent).toBe("work");
+  expect(node("token-state").textContent).toBe("Disabled");
+  expect(service.enabledClients.map(c => c.clientId)).toEqual(["default"]);
+  node("token-list").children[0]!.listeners.click!({ isTrusted: true });
+  expect(node("token-state").textContent).toBe("Enabled");
+  expect(node("remove-client").hidden).toBe(true);
+  expect(node("client-list").value).toBe("default");
+  node("token-list").children[1]!.listeners.click!({ isTrusted: true });
+  expect(node("client-list").value).toBe("work");
+  expect(node("token-state").textContent).toBe("Disabled");
+  await click("tab-access");
+  await click("copy-prompt");
+  await click("copy-setup");
+  expect(copied).toHaveLength(0);
+  await click("toggle-access");
+  await click("toggle-access");
+  await click("go-tokens");
+  expect(node("token-state").textContent).toBe("Disabled");
+  await click("remove-client");
+  expect(node("token-list").children).toHaveLength(1);
+  expect(node("token-name").textContent).toBe("default");
+});
+
+test("legacy v6 servers keep the existing actions and request an upgrade for token toggles", async () => {
+  const { node, click, commands, copied, options } = await setupAccessPage(true);
+  expect(commands).toEqual([{ action: "listTokens" }, { action: "list" }]);
+  await click("tab-tokens");
+  expect(node("token-toggle-help").textContent).toContain("更新本机服务");
+  expect(node("token-state").textContent).toBe("状态未知");
+  expect(node("toggle-token").hidden).toBe(true);
+  await click("toggle-token");
+  expect(commands).toHaveLength(2);
+  await click("copy-token");
+  expect(copied.pop() === options.token).toBe(true);
 });

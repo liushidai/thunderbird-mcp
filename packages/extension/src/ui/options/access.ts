@@ -2,6 +2,7 @@ import type { AdminCommand, AdminResult } from "@thunder-mcp/protocol";
 import type { SettingsStatus } from "../../settings";
 import { onLanguageChange, t } from "../language";
 import { connectionTemplate, setupPrompt, templateParts } from "./templates";
+import { createTokenView } from "./tokens";
 
 type Overview = Omit<Extract<AdminResult, { ok: true }>, "token" | "detail">;
 type Label = readonly [zh: string, en: string];
@@ -37,7 +38,13 @@ export function createAccessControls() {
   const state = el("access-state");
   const feedback = el("access-message");
   const notice = el("access-notice");
-  const danger = el<HTMLDetailsElement>("client-danger");
+  const tokenPanel = el("view-tokens");
+  const manager = el("token-manager");
+  const tokens = createTokenView(label, id => {
+    if (!data || busy || !editor.hidden || tokenPanel.hidden) return;
+    clients.value = id;
+    selectClient();
+  });
   let dismiss: ReturnType<typeof setTimeout> | undefined;
   let data: Overview | undefined;
   let port = 0;
@@ -75,7 +82,7 @@ export function createAccessControls() {
 
   function refreshButtons() {
     controls.disabled = busy || !data;
-    toggle.disabled = busy || !data;
+    toggle.disabled = busy || !data || !editor.hidden;
     reload.disabled = busy;
     button("new-client").disabled = !editor.hidden || !data || data.clients.length >= 33;
     clients.disabled = !editor.hidden;
@@ -85,7 +92,10 @@ export function createAccessControls() {
   }
 
   function showPrompt() {
-    el("setup-prompt").textContent = setupPrompt(global.checked ? "global" : "project", clients.value, navigator.platform, t);
+    el("setup-prompt").textContent = button("copy-prompt").disabled
+      ? t("此令牌已禁用。请在「令牌管理」中启用，或选择其他客户端。",
+        "This token is disabled. Enable it in Tokens or select another client.")
+      : setupPrompt(global.checked ? "global" : "project", clients.value, navigator.platform, t);
   }
 
   function showTemplate() {
@@ -108,16 +118,12 @@ export function createAccessControls() {
   function selectClient() {
     const client = data?.clients.find(c => c.clientId === clients.value);
     if (!client) return;
-    const count = client.accountCount;
-    label(el("client-summary"), [
-      (client.allowChanges ? "可申请修改" : "只读") + " · " + (count === null ? "全部账户" : count + " 个账户"),
-      (client.allowChanges ? "Can request changes" : "Read-only") + " · " +
-        (count === null ? "All accounts" : count === 1 ? "1 account" : count + " accounts"),
-    ]);
-    button("remove-client").hidden = client.clientId === "default";
+    const available = tokens.select(client);
+    button("copy-prompt").disabled = button("copy-setup").disabled = !available;
+    project.disabled = global.disabled = !available;
     editor.hidden = true;
+    manager.hidden = false;
     replaceRows(accountList);
-    el("selected-client").hidden = false;
     showPrompt();
     showTemplate();
     refreshButtons();
@@ -131,6 +137,7 @@ export function createAccessControls() {
     label(state, data.enabled ? ["", ""] :
       ["MCP 接入已暂停，所有客户端暂时无法访问邮件。", "MCP access is paused for all clients."]);
     reload.hidden = true;
+    tokens.list(data.clients);
     replaceRows(clients, data.clients.map(client => {
       const item = document.createElement("option");
       item.value = client.clientId;
@@ -142,12 +149,14 @@ export function createAccessControls() {
     selectClient();
   }
 
-  async function request(command: AdminCommand) {
+  async function request(command: AdminCommand): Promise<Extract<AdminResult, { ok: true }> | undefined> {
     const current = generation;
     const result = await messenger.runtime.sendMessage({ type: "access", command });
     if (!online || current !== generation) return;
     if (!result?.ok) {
       const code = result?.code ?? "UNAVAILABLE";
+      // Older v6 servers reject unknown commands without closing the bridge.
+      if (command.action === "listTokens" && code === "INVALID") return request({ action: "list" });
       if (code !== "INVALID" && code !== "TOO_LARGE") {
         data = undefined;
         reload.hidden = false;
@@ -169,6 +178,7 @@ export function createAccessControls() {
       await fn();
     } catch {
       if (current === generation) {
+        data = undefined;
         reload.hidden = false;
         message(errorMessages.UNAVAILABLE, true);
       }
@@ -176,27 +186,49 @@ export function createAccessControls() {
       if (current === generation) {
         busy = false;
         refreshButtons();
-        if (editorWasHidden !== editor.hidden && !document.hidden && !el("view-access").hidden) {
-          (editor.hidden ? clients : name.disabled ? all : name).focus();
+        if (editorWasHidden !== editor.hidden && !document.hidden && !tokenPanel.hidden) {
+          if (editor.hidden) tokens.focus(clients.value);
+          else (name.disabled ? all : name).focus();
         }
       }
     }
   }
 
   async function load() {
-    const result = await request({ action: "list" });
+    const result = await request({ action: "listTokens" });
     if (result) overview(result, clients.value);
   }
 
-  function action(id: string, handler: (active: Overview, clientId: string) => Promise<void>) {
-    button(id).addEventListener("click", event => {
+  // The v6 mutation replies omit token state. Re-read the public summary
+  // rather than assuming a reset or permission edit enabled the token.
+  async function change(command: Exclude<AdminCommand, { action: "token" | "detail" | "list" | "listTokens" }>, selected: string) {
+    const current = generation;
+    const result = await request(command);
+    if (!result) return false;
+    const summary = command.action === "setTokenEnabled" ? result : await request({ action: "listTokens" });
+    if (!summary) {
+      if (online && generation === current) {
+        data = undefined;
+        reload.hidden = false;
+      }
+      return false;
+    }
+    overview(summary, selected);
+    return true;
+  }
+
+  function action(view: HTMLElement, id: string, handler: (active: Overview, clientId: string) => Promise<void>) {
+    const control = button(id);
+    control.addEventListener("click", event => {
       const active = data;
-      if (!event.isTrusted || !active || panel.hidden || document.hidden || window.top !== window ||
-          !navigator.userActivation.isActive || button(id).disabled) return;
+      if (!event.isTrusted || !active || panel.hidden || view.hidden || control.hidden || control.disabled ||
+          document.hidden || !document.hasFocus() || window.top !== window || !navigator.userActivation.isActive) return;
       const clientId = clients.value;
       void run(() => handler(active, clientId));
     });
   }
+  const setupAction = action.bind(null, el("view-access"));
+  const tokenAction = action.bind(null, tokenPanel);
 
   async function copy(value: string, [zh, en]: Label) {
     if (!online || document.hidden || !document.hasFocus()) return;
@@ -220,11 +252,7 @@ export function createAccessControls() {
     if (id && !detail) return;
     name.disabled = !!id;
     name.value = id ?? "";
-    label(el("editor-heading"), id ? ["管理客户端", "Manage client"] : ["新增客户端", "Add client"]);
-    label(el("danger-title"), id === "default" ? ["重置令牌", "Reset token"]
-      : ["重置令牌或撤销访问", "Reset token or revoke access"]);
-    danger.hidden = !id;
-    danger.open = false;
+    label(el("editor-heading"), id ? ["编辑权限", "Edit permissions"] : ["新增客户端", "Add client"]);
     all.checked = detail?.accountIds === null;
     writable.checked = active.clients.find(c => c.clientId === id)?.allowChanges ?? false;
     const names = new Map<string, string | undefined>(accounts.map(a => [a.id, a.name]));
@@ -247,22 +275,21 @@ export function createAccessControls() {
     }));
     accountList.hidden = all.checked;
     editor.hidden = false;
-    el("selected-client").hidden = true;
+    manager.hidden = true;
   }
 
   const resetNotice = () => t("\n\n保存后，待确认的操作会失效，客户端需要重新获取邮件。",
     "\n\nPending requests will expire. Clients will need to fetch fresh message references.");
-  action("toggle-access", async ({ revision, enabled }, clientId) => {
+  setupAction("toggle-access", async ({ revision, enabled }, clientId) => {
     const question = enabled ? t("暂停所有客户端的 MCP 接入？", "Pause MCP access for all clients?")
       : t("恢复所有已授权客户端的 MCP 接入？", "Resume MCP access for all authorized clients?");
     if (!window.confirm(question + resetNotice())) return;
-    const result = await request({ action: "enable", enabled: !enabled, revision });
-    if (result) overview(result, clientId);
+    await change({ action: "enable", enabled: !enabled, revision }, clientId);
   });
-  action("new-client", async active => edit(active));
-  action("edit-client", edit);
-  action("cancel-client", async () => selectClient());
-  action("save-client", async ({ revision }, selected) => {
+  tokenAction("new-client", async active => edit(active));
+  tokenAction("edit-client", edit);
+  tokenAction("cancel-client", async () => selectClient());
+  tokenAction("save-client", async ({ revision }, selected) => {
     const clientId = name.disabled ? selected : name.value.trim();
     const allowChanges = writable.checked;
     const accountIds = all.checked ? null :
@@ -280,33 +307,43 @@ export function createAccessControls() {
       : t("只读，包含附件下载。", "Read-only access includes attachment downloads.");
     const question = t("允许客户端 " + clientId + " 访问" + scope + "？", "Allow " + clientId + " to access " + scope + "?\n");
     if (!window.confirm(question + rights + resetNotice())) return;
-    const result = await request({ action: name.disabled ? "update" : "create", revision, clientId, accountIds, allowChanges });
-    if (result) {
-      overview(result, clientId);
+    if (await change({ action: name.disabled ? "update" : "create", revision, clientId, accountIds, allowChanges }, clientId)) {
       message(["已保存 " + clientId + " 的设置", "Saved settings for " + clientId + "."]);
     }
   });
-  for (const operation of ["rotate", "remove"] as const) {
-    action(operation === "rotate" ? "rotate-token" : "remove-client", async ({ revision }, clientId) => {
-      const rotate = operation === "rotate";
-      if (!rotate && clientId === "default") return;
-      const warning = rotate
-        ? t("重置 " + clientId + " 的令牌？旧令牌立即失效。", "Reset the token for " + clientId + "? The old token will stop working immediately.")
-        : t("移除客户端 " + clientId + " 并撤销其令牌？", "Remove " + clientId + " and revoke its token?");
-      if (!window.confirm(warning + resetNotice())) return;
-      const result = await request({ action: operation, clientId, revision });
-      if (result) {
-        overview(result, clientId);
-        message(rotate
-          ? ["令牌已重置。请复制新令牌并更新客户端凭据。", "Token reset. Copy the new token and update the client’s credentials."]
-          : ["已撤销该客户端的访问。", "Access revoked for this client."]);
-      }
-    });
-  }
+  tokenAction("toggle-token", async ({ clients, revision }, clientId) => {
+    const enabled = clients.find(c => c.clientId === clientId)?.tokenEnabled;
+    if (enabled === undefined) return;
+    const question = enabled
+      ? t("禁用 " + clientId + " 的令牌？此客户端将立即失去访问权限。", "Disable the token for " + clientId + "? This client will lose access immediately.")
+      : t("启用 " + clientId + " 的令牌？已持有此令牌的工具将恢复原有权限。", "Enable the token for " + clientId + "? Existing holders will regain their previous permissions.");
+    if (!window.confirm(question + resetNotice())) return;
+    if (await change({ action: "setTokenEnabled", clientId, revision, enabled: !enabled }, clientId)) {
+      message(enabled ? [clientId + " 的令牌已禁用。", "Token disabled for " + clientId + "."]
+        : [clientId + " 的令牌已启用。", "Token enabled for " + clientId + "."]);
+    }
+  });
+  tokenAction("rotate-token", async ({ revision }, clientId) => {
+    const question = t("重置 " + clientId + " 的令牌？旧令牌立即失效，启用状态不变。",
+      "Reset the token for " + clientId + "? The old token will stop working immediately. Its enabled status will not change.");
+    if (!window.confirm(question + resetNotice())) return;
+    if (await change({ action: "rotate", clientId, revision }, clientId)) {
+      message(["令牌已重置。请重新配置客户端。", "Token reset. Set up your client again."]);
+    }
+  });
+  tokenAction("remove-client", async ({ revision }, clientId) => {
+    if (clientId === "default") return;
+    const question = t("删除 " + clientId + " 的令牌并移除此客户端及其权限？此操作无法撤销，不会删除邮件。",
+      "Delete the token for " + clientId + " and remove this client and its permissions? This cannot be undone. Your mail is unaffected.");
+    if (!window.confirm(question + resetNotice())) return;
+    if (await change({ action: "remove", clientId, revision }, "default")) {
+      message(["已删除令牌并移除客户端 " + clientId + "。", "Deleted the token and removed " + clientId + "."]);
+    }
+  });
   for (const id of ["copy-token", "copy-bearer"]) {
-    action(id, async ({ revision }, clientId) => {
+    tokenAction(id, async ({ revision }, clientId) => {
       const result = await request({ action: "token", revision, clientId });
-      if (result?.token) {
+      if (result?.token && !tokenPanel.hidden) {
         const raw = id === "copy-token";
         await copy((raw ? "" : "Bearer ") + result.token, raw
           ? [clientId + " 的令牌", "Token for " + clientId]
@@ -314,10 +351,10 @@ export function createAccessControls() {
       }
     });
   }
-  action("copy-url", () => copy(el("endpoint").textContent!, ["地址", "Address"]));
-  action("copy-prompt", () => copy(el("setup-prompt").textContent!,
+  setupAction("copy-url", () => copy(el("endpoint").textContent!, ["地址", "Address"]));
+  setupAction("copy-prompt", () => copy(el("setup-prompt").textContent!,
     global.checked ? ["全局配置提示词", "Global setup prompt"] : ["项目配置提示词", "Project setup prompt"]));
-  action("copy-setup", () => copy(el("setup-preview").textContent!,
+  setupAction("copy-setup", () => copy(el("setup-preview").textContent!,
     el("snippet-type").textContent === "CLI" ? ["命令", "Command"] : ["配置", "Configuration"]));
   reload.addEventListener("click", event => { if (event.isTrusted) void run(load); });
   clients.addEventListener("change", selectClient);
@@ -337,8 +374,8 @@ export function createAccessControls() {
         online = busy = false;
         panel.hidden = true;
         editor.hidden = true;
-        el("selected-client").hidden = false;
-        danger.open = false;
+        manager.hidden = false;
+        tokens.list([]);
         replaceRows(accountList);
         replaceRows(clients);
         reload.hidden = true;

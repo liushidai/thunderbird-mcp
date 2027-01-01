@@ -37,6 +37,11 @@ async function connect(options: Partial<Parameters<typeof startServer>[0]> = {},
     if (!result.ok) throw new Error(command.action + " failed " + result.code);
     if (command.action !== "token") expect(result.token).toBeUndefined();
     if (command.action !== "detail") expect(result.detail).toBeUndefined();
+    const tokenState = command.action === "listTokens" || command.action === "setTokenEnabled";
+    for (const client of result.clients) {
+      if (tokenState) expect(typeof client.tokenEnabled).toBe("boolean");
+      else expect("tokenEnabled" in client).toBe(false); // Strict v6 clients reject extra fields.
+    }
     return result;
   }
   const post = (key: string, body: object = list) => postMcp(server.port, key, body);
@@ -126,6 +131,75 @@ test("secondary tokens honor live account and write scopes, revision checks and 
     .toEqual({ ok: false, code: "NOT_FOUND" });
 });
 
+test("disabling the default token cancels in-flight work and survives a global pause without deleting it", async () => {
+  const pending = Promise.withResolvers<void>();
+  let aborted = false;
+  const other = { clientId: "other", token: nonce(), accountIds: [] };
+  const { ext, manage, post, token } = await connect({ clients: [other] }, () => ({
+    dispose() {},
+    async execute(_request, signal) {
+      pending.resolve();
+      await new Promise<void>(resolve => signal.addEventListener("abort", () => { aborted = true; resolve(); }));
+      return { accounts: [{ id: "old", name: "before-disable", type: "imap" }] };
+    },
+  }));
+  const { revision } = await manage({ action: "list" });
+  const request = post(token, { jsonrpc: "2.0", method: "tools/call", id: 1,
+    params: { name: "mail_list_accounts", arguments: {} } }).then(r => r.text());
+  await pending.promise;
+  const initial = await manage({ action: "listTokens" });
+  expect(initial.revision).toBe(revision);
+  expect(initial.clients.map(c => c.tokenEnabled)).toEqual([true, true]);
+  expect(aborted).toBe(false);
+  const clientId = "default";
+  const toggle = { action: "setTokenEnabled", clientId, enabled: false, revision } as const;
+  expect(await ext.admin({ ...toggle, clientId: "unknown" })).toEqual({ ok: false, code: "NOT_FOUND" });
+  const disabled = await manage(toggle);
+  expect(aborted).toBe(true);
+  expect(await request).not.toContain("before-disable");
+  expect(disabled.enabled).toBe(true);
+  expect(disabled.clients.map(c => c.tokenEnabled)).toEqual([false, true]);
+  expect((await post(token)).status).toBe(401);
+  expect((await post(other.token)).status).toBe(200);
+  expect(await ext.admin({ ...toggle, enabled: true })).toEqual({ ok: false, code: "STALE" });
+  expect(await ext.admin({ action: "remove", clientId, revision: disabled.revision })).toEqual({ ok: false, code: "INVALID" });
+  const paused = await manage({ action: "enable", enabled: false, revision: disabled.revision });
+  expect((await post(token)).status).toBe(403);
+  expect((await post(other.token)).status).toBe(403);
+  const resumed = await manage({ action: "enable", enabled: true, revision: paused.revision });
+  expect((await post(token)).status).toBe(401);
+  const restored = await manage({ ...toggle, enabled: true, revision: resumed.revision });
+  expect(restored.clients.map(c => c.tokenEnabled)).toEqual([true, true]);
+  expect((await post(token)).status).toBe(200);
+});
+
+test("disabled secondary tokens stay disabled through edits and resets, and can be removed", async () => {
+  const clientId = "work";
+  const client = { clientId, token: nonce(), accountIds: ["account1"], allowChanges: false };
+  const { ext, manage, post, tools, token } = await connect({ clients: [client] });
+  const { revision } = await manage({ action: "listTokens" });
+  const disable = { action: "setTokenEnabled", clientId, enabled: false } as const;
+  const disabled = await manage({ ...disable, revision });
+  expect(disabled.clients.map(c => c.tokenEnabled)).toEqual([true, false]);
+  expect((await post(client.token)).status).toBe(401);
+  expect((await post(token)).status).toBe(200);
+  const edited = await manage({ action: "update", clientId, revision: disabled.revision,
+    accountIds: [], allowChanges: false });
+  const reset = await manage({ action: "rotate", clientId, revision: edited.revision });
+  const replacement = (await manage({ action: "token", clientId, revision: reset.revision })).token!;
+  expect(replacement !== client.token).toBe(true);
+  expect((await post(replacement)).status).toBe(401);
+  const current = await manage({ action: "listTokens" });
+  expect(current.clients[1]).toEqual({ clientId, allowChanges: false, accountCount: 0, tokenEnabled: false });
+  const restored = await manage({ ...disable, enabled: true, revision: current.revision });
+  expect((await post(client.token)).status).toBe(401);
+  expect(await tools(replacement)).not.toContain("mail_send");
+  const again = await manage({ ...disable, revision: restored.revision });
+  const removed = await manage({ action: "remove", clientId, revision: again.revision });
+  expect(await ext.admin({ ...disable, enabled: true, revision: removed.revision })).toEqual({ ok: false, code: "NOT_FOUND" });
+  expect((await post(replacement)).status).toBe(401);
+});
+
 test("a scope change cancels the old gateway and old handlers cannot follow up", async () => {
   const pending = Promise.withResolvers<void>();
   let aborted = false;
@@ -160,15 +234,25 @@ test("disk changes survive restart and external edits never update running acces
     const disk = loadConfig(dir);
     expect(disk.port).toBe(config.port);
     expect(disk.token !== token).toBe(true);
-    const disabled = await manage({ action: "enable", revision: rotated.revision, enabled: false });
+    const toggle = { action: "setTokenEnabled", enabled: false } as const;
+    const created = await manage({ action: "create", revision: rotated.revision, clientId: "work", accountIds: [], allowChanges: false });
+    const primary = await manage({ ...toggle, clientId: "default", revision: created.revision });
+    const secondary = await manage({ ...toggle, clientId: "work", revision: primary.revision });
+    const disabled = await manage({ action: "enable", revision: secondary.revision, enabled: false });
     const restarted = await connect({ ...loadConfig(dir), configFile });
     expect((await restarted.post(disk.token)).status).toBe(403);
+    const persisted = await restarted.manage({ action: "listTokens" });
+    expect(persisted.clients.map(c => c.tokenEnabled)).toEqual([false, false]);
+    expect(loadConfig(dir).token === disk.token).toBe(true);
 
     // Even a formatting-only edit belongs to the user.
     const edit = readFileSync(configFile, "utf8") + "\n";
     writeFileSync(configFile, edit);
     expect(await ext.admin({ action: "enable", revision: disabled.revision, enabled: true }))
       .toEqual({ ok: false, code: "SAVE_FAILED" });
+    expect(await restarted.ext.admin({ ...toggle, clientId: "default", revision: persisted.revision, enabled: true }))
+      .toEqual({ ok: false, code: "SAVE_FAILED" });
+    expect(await restarted.manage({ action: "listTokens" })).toEqual(persisted);
     expect((await manage({ action: "list" })).revision).toBe(disabled.revision);
     expect((await post(disk.token)).status).toBe(403);
     expect(readFileSync(configFile, "utf8") === edit).toBe(true);

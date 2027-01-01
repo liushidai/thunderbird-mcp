@@ -1,8 +1,9 @@
 {
   "manifest_version": 2,
   "name": "Thunder MCP",
-  "version": "1.2.0",
-  "description": "连接本机 MCP 服务以搜索、阅读邮件和下载附件。可授权邮件管理、起草与发送。默认逐批确认，可分别关闭移入垃圾箱、永久删除和清空垃圾箱的确认。",
+  "version": "1.2.3",
+  "default_locale": "zh_CN",
+  "description": "__MSG_extensionDescription__",
   "browser_specific_settings": {
     "gecko": {
       "id": "{62738770-ef8e-4d3b-8b3b-b7d6b125bc42}",
@@ -12,6 +13,6 @@
   "permissions": ["storage", "nativeMessaging", "ws://127.0.0.1/*", "accountsRead", "messagesRead"],
   "optional_permissions": ["messagesMove", "messagesUpdate", "compose", "compose.save", "compose.send", "messagesDelete"],
   "background": { "scripts": ["background.js"], "persistent": true },
-  "options_ui": { "page": "options/index.html", "open_in_tab": true },
+  "options_ui": { "page": "options/index.html", "open_in_tab": false, "browser_style": false },
   "content_security_policy": "default-src 'self'; script-src 'self'; object-src 'none'; connect-src ws://127.0.0.1:*; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 }

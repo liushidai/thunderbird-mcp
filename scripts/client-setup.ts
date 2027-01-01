@@ -16,14 +16,14 @@ function selector(client: { clientId: string; token: string }) {
 }
 
 export function clientEntry(config: Config, executable: string, id: string) {
-  const client = new Access(config).clients.find(c => c.clientId === id);
-  if (!client || !clientIdSchema.safeParse(id).success) throw new Error("客户端不存在。");
+  const client = new Access(config).enabledClients.find(c => c.clientId === id);
+  if (!client || !clientIdSchema.safeParse(id).success) throw new Error("客户端不存在或令牌已禁用。");
   return { command: executable, args: ["stdio", selector(client)] };
 }
 
 export function resolveClient(config: Config, ref: string) {
-  const client = new Access(config).clients.find(c => selector(c) === ref);
-  if (!client) throw new Error("客户端已失效，请重新配置。");
+  const client = new Access(config).enabledClients.find(c => selector(c) === ref);
+  if (!client) throw new Error("客户端已失效或令牌已禁用。");
   return client;
 }
 
@@ -52,7 +52,7 @@ export async function runClientCommand() {
     const hello = { origin, extensionVersion: version, thunderbirdVersion: "0.0" };
     await runStdio(config.port, token, async () => await probe(hello, config.port, config.pairingKey) === "ready");
   } catch {
-    console.error("Thunder MCP 无法接入。请检查本机安装、配对和客户端状态，令牌重置后需重新配置。");
+    console.error("Thunder MCP 无法接入。请检查本机安装、配对和令牌是否启用，令牌重置后需重新配置。");
     process.exitCode = 1;
   }
 }

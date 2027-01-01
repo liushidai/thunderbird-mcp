@@ -9,7 +9,10 @@ interface PermissionRequest {
 
 declare global {
   const messenger: MailAPI & {
-    tabs: { create(options: { url: string }): Promise<unknown> };
+    tabs: {
+      getCurrent(): Promise<{ id: number } | undefined>;
+      create(options: { url: string }): Promise<unknown>;
+    };
     permissions: {
       getAll(): Promise<{ permissions: string[] }>;
       contains(details: PermissionRequest): Promise<boolean>;

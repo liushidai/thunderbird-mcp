@@ -131,8 +131,8 @@ main.wrap { padding-bottom: 50px; }
 }
 #access-message:empty { display: none; }
 #access-controls { padding: 0; margin: 0; border: 0; min-width: 0; width: 100%; }
-#selected-client { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
-#selected-client > .card { display: flex; flex-direction: column; }
+#view-access { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
+#view-access > .card { display: flex; flex-direction: column; }
 .options h2 { display: flex; align-items: center; gap: 11px; font-size: 19px; }
 .card-title { min-height: 36px; }
 .tile {
@@ -158,11 +158,9 @@ main.wrap { padding-bottom: 50px; }
 .options select:hover, .options input[type="text"]:enabled:hover { border-color: var(--blue); }
 .options input::placeholder { color: var(--muted); }
 .options input:disabled { background: var(--surface); }
-.client-row, .copy-row { display: flex; gap: 10px; min-width: 0; }
-.client-row button, .copy-row button { flex: none; min-width: 112px; padding: 9px 13px; }
-.client-meta, .bearer { margin-top: 9px; font-size: 13px; color: var(--muted); }
-.client-meta { gap: 6px; }
-.bearer { display: flex; align-items: center; flex-wrap: wrap; column-gap: 6px; }
+.copy-row { display: flex; gap: 10px; min-width: 0; }
+.copy-row button { flex: none; min-width: 112px; padding: 9px 13px; }
+.client-meta { margin-top: 9px; font-size: 13px; color: var(--muted); }
 #endpoint, .masked, #paired-address {
   flex: 1; min-width: 0; border: 1px solid var(--line); background: var(--surface); padding: 9px 12px;
   border-radius: 8px; overflow-wrap: anywhere; min-height: 42px; display: flex; align-items: center;
@@ -201,7 +199,7 @@ main.wrap { padding-bottom: 50px; }
 #manual-setup summary { cursor: pointer; font-weight: 600; color: var(--muted); }
 #manual-setup summary:hover { color: var(--blue); }
 #manual-setup .field { margin-top: 16px; }
-#selected-client:has(#manual-setup[open]) .credentials { align-self: start; }
+#view-access:has(#manual-setup[open]) .credentials { align-self: start; }
 .snippet {
   margin: 18px 0 16px; color: #d6e3fa; background: #152136; border: 1px solid #26334c;
   border-radius: 11px; overflow: hidden; display: flex; flex-direction: column; flex: 1;
@@ -226,6 +224,51 @@ main.wrap { padding-bottom: 50px; }
 .hint { overflow-wrap: anywhere; }
 .hint .icon { color: var(--blue); }
 
+/* Token management */
+.token-shortcut, .token-action {
+  display: flex; align-items: center; justify-content: space-between; gap: 20px;
+}
+.token-shortcut { padding: 16px; background: var(--surface); border-radius: 10px; }
+.token-shortcut button, .token-action button { flex: none; }
+.token-shortcut p, .token-action p { margin-top: 4px; }
+#token-manager {
+  display: grid; grid-template-columns: minmax(292px, 31%) minmax(0, 1fr); gap: 22px; align-items: start;
+}
+.token-sidebar { padding: 21px 16px 16px; }
+.token-sidebar .card-title { padding: 0 5px 14px; }
+.count { color: var(--muted); font-size: 13px; font-weight: 500; }
+#token-list { display: grid; gap: 5px; max-height: min(52vh, 480px); overflow: auto; padding: 3px; scrollbar-width: thin; }
+#token-list button {
+  justify-content: space-between; color: var(--ink); gap: 12px; padding: 13px 12px; text-align: left;
+  min-width: 0; background: transparent;
+}
+#token-list button:hover { background: var(--surface); }
+#token-list button[aria-pressed="true"] {
+  background: var(--tint); color: var(--blue); border-color: color-mix(in srgb, var(--blue) 40%, var(--card));
+}
+#token-list button:focus-visible { outline-offset: -2px; }
+#token-list bdi, #token-name { overflow-wrap: anywhere; min-width: 0; }
+.token-state {
+  display: inline-flex; align-items: center; gap: 6px; flex: none; padding: 3px 9px;
+  border-radius: 16px; color: var(--muted); font-size: 12px; font-weight: 500;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+.token-state::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.token-state[data-state="enabled"] { color: var(--green); }
+.token-state[data-state="disabled"] { color: var(--danger); }
+#token-list .token-state { padding: 0; background: none; }
+.token-details h2 { flex: 1; min-width: 0; }
+.token-details .tile { flex: none; }
+.token-scope { margin: 12px 0 20px; color: var(--muted); }
+.token-copy { display: flex; gap: 9px; flex-wrap: wrap; }
+.token-copy .masked { flex-basis: 155px; }
+.token-warning { margin: 10px 0 22px; }
+.token-action { padding: 20px 0; border-top: 1px solid var(--line); }
+.token-action button { min-width: 110px; }
+.token-action b { font-size: 15px; }
+#token-delete { padding-bottom: 0; }
+#token-delete b { color: var(--danger); }
+
 /* Client editor */
 #client-editor .note { margin-top: 5px; }
 #client-editor .consent { align-items: flex-start; margin-block: 12px 0; overflow-wrap: anywhere; }
@@ -235,9 +278,6 @@ main.wrap { padding-bottom: 50px; }
 #account-list:empty::before { content: "没有可选账户"; }
 #account-list:lang(en):empty::before { content: "No accounts available"; }
 .editor-actions { display: flex; gap: 10px; margin-top: 22px; flex-wrap: wrap; }
-#client-danger { margin-top: 24px; border-top: 1px solid var(--line); padding-top: 18px; }
-#client-danger summary { cursor: pointer; color: var(--danger); }
-#client-danger .editor-actions { margin-top: 12px; }
 
 /* Permissions and connection */
 .intro { font-size: 14px; margin: 8px 0 20px; }
@@ -280,15 +320,20 @@ button.switch[aria-checked="true"]:hover { background-color: #1549b1; }
 
 @media (max-width: 1000px) {
   .wrap { width: calc(100% - 40px); }
-  #selected-client { gap: 16px; }
-  #selected-client .card { padding: 20px; }
-  .client-row button, .copy-row button { min-width: auto; padding-inline: 10px; }
+  #view-access { gap: 16px; }
+  #view-access .card { padding: 20px; }
+  .copy-row button { min-width: auto; padding-inline: 10px; }
   #endpoint, #setup-preview { font-size: 12.5px; }
   #setup-preview { padding-inline: 12px; }
 }
 @media (max-width: 870px) {
   .wrap { max-width: 694px; }
-  #selected-client { grid-template-columns: minmax(0, 1fr); }
+  #view-access, #token-manager { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .token-sidebar { padding: 14px; }
+  #token-list { max-height: 180px; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); }
+  .token-sidebar .card-title { padding-bottom: 8px; }
+  .tabs:lang(en) button { font-size: 13px; }
+  .tabs:lang(en) .icon { display: none; }
   .tabs { gap: 10px; justify-content: space-between; }
   .tabs button { font-size: 14px; gap: 6px; }
   .topbar .wrap, .top-tools { gap: 12px; }
@@ -309,10 +354,16 @@ button.switch[aria-checked="true"]:hover { background-color: #1549b1; }
   .tabs { gap: 2px; margin: 6px 0 16px; align-items: stretch; }
   .tabs button { flex: 1; flex-direction: column; font-size: 13px; padding: 11px 0; justify-content: flex-start; }
   .tabs:lang(en) button { font-size: 12px; overflow-wrap: anywhere; }
+  .tabs:lang(en) .icon { display: block; }
+  .token-shortcut, .token-action { gap: 12px; }
+  .token-copy .masked { flex-basis: 100%; }
+  .token-copy button { flex: 1 1 auto; padding-inline: 8px; }
+  .token-action button { min-width: 0; padding-inline: 12px; }
+  .token-action:lang(en) { flex-wrap: wrap; }
   .options h2 { font-size: 17px; }
   .tile { width: 30px; height: 30px; border-radius: 8px; }
   .tile .icon { width: 17px; height: 17px; }
-  .card, #selected-client .card { border-radius: 12px; padding: 16px; }
+  .card, #view-access .card { border-radius: 12px; padding: 16px; }
   .permission-row, .unpair-row { gap: 12px; flex-wrap: wrap; }
   .permission-row > div:first-child { flex: 1 1 48%; }
   .switch-group { flex-direction: column-reverse; align-items: flex-end; gap: 6px; max-width: 36%; }
@@ -320,18 +371,37 @@ button.switch[aria-checked="true"]:hover { background-color: #1549b1; }
   .service-row code { flex-basis: 160px; }
   .options button { font-size: 13px; }
   .options .switch { padding: 3px; }
-  .copy-row .icon:not(.masked .icon), .client-row .icon { display: none; }
+  .copy-row .icon { display: none; }
   #client-list { font-size: 13px; }
   #endpoint { padding-inline: 8px; font-size: 12px; }
   .copy-row { gap: 6px; }
-  .copy-row button, .client-row button { padding-inline: 8px; }
+  .copy-row button { padding-inline: 8px; }
   .masked { padding-inline: 8px; gap: 6px; }
 }
 @media (max-width: 370px) {
-  .client-row, .copy-row { flex-direction: column; }
+  .copy-row { flex-direction: column; }
+  .token-shortcut, .token-action { flex-wrap: wrap; }
+  .tabs button { font-size: 12px; padding-inline: 0; }
   .brand { min-width: auto; }
   .locale { order: 1; }
   .options #status { margin-inline-end: 16px; }
+}
+/* The Add-ons Manager has a narrower content column than a normal tab. */
+@media (max-width: 760px) {
+  .topbar .wrap:has(#open-in-tab:not([hidden])) {
+    display: grid; grid-template-columns: auto 1fr auto; padding-block: 12px;
+  }
+  .top-tools:has(#open-in-tab:not([hidden])) { display: contents; }
+  .topbar:has(#open-in-tab:not([hidden])) #status { order: 0; justify-self: start; margin: 0; }
+  .topbar:has(#open-in-tab:not([hidden])) .locale { order: 0; justify-self: end; }
+  #open-in-tab { grid-column: 1 / 3; order: 1; justify-self: start; }
+  .top-tools:has(#open-in-tab:not([hidden])) #review { grid-column: 3; order: 2; justify-self: end; }
+}
+@media (max-width: 460px) {
+  .topbar .wrap:has(#open-in-tab:not([hidden])) { grid-template-columns: 1fr auto; }
+  .topbar:has(#open-in-tab:not([hidden])) #status { grid-column: 1 / -1; order: 1; }
+  #open-in-tab { grid-column: 1; order: 2; }
+  .top-tools:has(#open-in-tab:not([hidden])) #review { grid-column: 2; order: 3; }
 }
 @media (forced-colors: active) {
   .scope-picker input:checked + span { border-color: Highlight; text-decoration: underline; }

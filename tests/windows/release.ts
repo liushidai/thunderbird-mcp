@@ -55,8 +55,17 @@ try {
     [hash(zipped) + "  " + pkg, hash(addon) + "  " + xpi, hash(sources) + "  " + source].join("\n") + "\n");
   const files = unzipSync(zipped);
   assert.equal(hash(files[xpi]!), hash(addon));
-  assert.equal(JSON.parse(new TextDecoder().decode(unzipSync(addon)["manifest.json"])).version, version);
+  const addonFiles = unzipSync(addon);
+  const addonManifest = JSON.parse(new TextDecoder().decode(addonFiles["manifest.json"]));
+  assert.equal(addonManifest.version, version);
+  assert.equal(addonManifest.options_ui.open_in_tab, false);
+  assert(addonFiles[addonManifest.options_ui.page]);
   const tree = unzipSync(sources);
+  for (const locale of ["zh_CN", "en"]) {
+    const path = "_locales/" + locale + "/messages.json";
+    assert(addonFiles[path] && JSON.parse(new TextDecoder().decode(addonFiles[path])).extensionDescription.message);
+    assert.deepEqual(tree["packages/extension/" + path], addonFiles[path]);
+  }
   for (const path of ["package.json", "packages/server/package.json", "packages/protocol/package.json",
     "packages/extension/package.json", "packages/extension/manifest.json"]) {
     assert.equal(JSON.parse(new TextDecoder().decode(tree[path])).version, version, path);
@@ -146,8 +155,19 @@ try {
     assert.equal(status.exitCode, 0, status.stderr.toString());
     assert(!status.stdout.includes(config.token) && !status.stdout.includes(config.pairingKey));
     assert.equal(JSON.parse(status.stdout.toString()).result.structuredContent.serverVersion, version);
-    writeFileSync(join(home, "config.json"), JSON.stringify({ ...config, token: nonce() }));
     try {
+      // The helper must reject a disabled token even when the server has
+      // not yet seen the file change. Re-enabling it preserves the binding.
+      writeFileSync(join(home, "config.json"), JSON.stringify({ ...config, tokenEnabled: false }));
+      const blocked = Bun.spawnSync([registration.path, "mcp-config", "default"], { cwd: temp, env, timeout: 10_000 });
+      assert.equal(blocked.exitCode, 1);
+      assert.equal(blocked.stdout.length, 0);
+      const disabled = check();
+      assert.equal(disabled.exitCode, 1);
+      assert.equal(disabled.stdout.length, 0);
+      writeFileSync(join(home, "config.json"), JSON.stringify(config));
+      assert.equal(check().exitCode, 0);
+      writeFileSync(join(home, "config.json"), JSON.stringify({ ...config, token: nonce() }));
       const invalid = check();
       assert.equal(invalid.exitCode, 1);
       assert.equal(invalid.stdout.length, 0);

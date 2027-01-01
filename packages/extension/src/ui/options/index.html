@@ -47,6 +47,10 @@
         </div>
         <span id="status" role="status" data-en="Loading">正在读取</span>
         <div class="top-tools">
+          <button id="open-in-tab" class="primary compact" type="button" hidden>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3h7v7M21 3 10 14M10 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/></svg>
+            <span data-en="Open in new tab">在新标签页打开</span>
+          </button>
           <button id="review" class="quiet" type="button" hidden>
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5H5v16h14V5h-4M9 13l2 2 4-5"/><rect x="9" y="3" width="6" height="4" rx="1"/></svg>
             <span data-en="Pending requests">待确认操作</span>
@@ -64,6 +68,9 @@
           <button type="button" role="tab" id="tab-access" aria-controls="view-access" aria-selected="true">
             <svg class="icon" aria-hidden="true"><use href="#i-plug"/></svg> <span data-en="MCP access">MCP 接入</span>
           </button>
+          <button type="button" role="tab" id="tab-tokens" aria-controls="view-tokens" aria-selected="false" tabindex="-1">
+            <svg class="icon" aria-hidden="true"><use href="#i-key"/></svg> <span data-en="Tokens">令牌管理</span>
+          </button>
           <button type="button" role="tab" id="tab-permissions" aria-controls="view-permissions" aria-selected="false" tabindex="-1">
             <svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg> <span data-en="Mail permissions">邮件权限</span>
           </button>
@@ -78,7 +85,7 @@
           <span id="offline-detail"></span>
           <button id="go-connection" type="button" class="quiet" data-en="Manage connection">管理连接</button>
         </div>
-        <div id="view-access" role="tabpanel" aria-labelledby="tab-access">
+        <div id="access-pages">
           <div id="access-panel" hidden>
             <div id="access-notice" class="notice" hidden>
               <span id="access-state" role="status"></span>
@@ -86,24 +93,18 @@
             </div>
             <p id="access-message" role="status" aria-live="polite"></p>
             <fieldset id="access-controls" disabled hidden>
-              <div id="selected-client">
+              <div id="view-access" role="tabpanel" aria-labelledby="tab-access">
                 <section class="card credentials">
                   <div class="row card-title">
-                    <h2><span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-key"/></svg></span><span data-en="Connection details">连接信息</span></h2>
+                    <h2><span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-plug"/></svg></span><span data-en="Connection details">连接信息</span></h2>
                     <button id="toggle-access" class="quiet compact" type="button" disabled data-en="Pause access">暂停接入</button>
                   </div>
                   <div class="field">
                     <label for="client-list" data-en="Client">客户端</label>
-                    <div class="client-row">
-                      <select id="client-list" aria-label="选择客户端" data-en-aria-label="Select a client"></select>
-                      <button class="quiet" id="new-client" type="button">
-                        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>
-                        <span data-en="Add client">新增客户端</span>
-                      </button>
-                    </div>
+                    <select id="client-list" aria-label="选择客户端" data-en-aria-label="Select a client"></select>
                     <div class="row client-meta">
                       <span id="client-summary"></span>
-                      <button class="link" id="edit-client" type="button" data-en="Manage client">管理客户端</button>
+                      <span class="token-state" id="access-token-state"></span>
                     </div>
                   </div>
                   <div class="field">
@@ -116,20 +117,17 @@
                       <button class="quiet" id="copy-url" type="button"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg> <span data-en="Copy URL">复制地址</span></button>
                     </div>
                   </div>
-                  <div class="field">
-                    <div class="field-title">
-                      <b data-en="Access token">访问令牌</b>
+                  <div class="field token-shortcut">
+                    <div>
+                      <b data-en="Access tokens">访问令牌</b>
+                      <p class="note" id="token-tip"></p>
                     </div>
-                    <div class="copy-row">
-                      <div class="masked" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg> <span>•••• •••• •••• ••••</span></div>
-                      <button class="quiet" type="button" id="copy-token"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg> <span data-en="Copy token">复制令牌</span></button>
-                    </div>
-                    <div class="bearer">
-                      <span data-en="Using an Authorization header?">使用 Authorization 请求头？</span>
-                      <button type="button" class="link" id="copy-bearer" data-en="Copy Bearer value">复制 Bearer 值</button>
-                    </div>
+                    <button id="go-tokens" class="quiet" type="button">
+                      <svg class="icon" aria-hidden="true"><use href="#i-key"/></svg>
+                      <span data-en="Manage tokens">管理令牌</span>
+                    </button>
                   </div>
-                  <p class="safety"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg> <span data-en="Only share tokens with trusted clients. Clipboard history and sync may keep a copy.">令牌只交给可信客户端。请留意剪贴板的历史记录和同步。</span></p>
+                  <p class="safety"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg> <span data-en="Use a separate token for each AI tool to control which accounts it can access.">建议为每个 AI 工具单独创建令牌，分别设置可访问的邮箱和操作权限。</span></p>
                 </section>
                 <section class="card" id="connection-setup">
                   <div class="card-title">
@@ -169,34 +167,79 @@
                   </details>
                 </section>
               </div>
-              <section class="card narrow" id="client-editor" hidden>
-                <h2 id="editor-heading"></h2>
-                <div class="field">
-                  <label for="client-id" data-en="Client name">客户端名称</label>
-                  <input type="text" id="client-id" autocomplete="off" maxlength="64" placeholder="例如 work，仅限英文字母、数字、- 和 _" data-en-placeholder="e.g. work (A–Z, a–z, 0–9, - or _)" />
+              <div id="view-tokens" role="tabpanel" aria-labelledby="tab-tokens" hidden>
+                <div id="token-manager">
+                  <section class="card token-sidebar">
+                    <div class="row card-title">
+                      <h2><span data-en="Clients">客户端</span><span class="count" id="token-count"></span></h2>
+                      <button class="quiet compact" id="new-client" type="button">
+                        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>
+                        <span data-en="Add client">新增客户端</span>
+                      </button>
+                    </div>
+                    <div id="token-list" role="group" aria-label="选择客户端令牌" data-en-aria-label="Select a client token"></div>
+                  </section>
+                  <section class="card token-details" aria-labelledby="token-name">
+                    <div class="row card-title">
+                      <h2><span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-key"/></svg></span><bdi id="token-name"></bdi></h2>
+                      <span class="token-state" id="token-state"></span>
+                    </div>
+                    <div class="row token-scope">
+                      <span id="token-summary"></span>
+                      <button class="link" id="edit-client" type="button" data-en="Edit permissions">编辑权限</button>
+                    </div>
+                    <div class="token-copy">
+                      <div class="masked" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg> <span>•••• •••• •••• ••••</span></div>
+                      <button class="primary" type="button" id="copy-token"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg> <span data-en="Copy token">复制令牌</span></button>
+                      <button class="quiet" type="button" id="copy-bearer" data-en="Copy Bearer value">复制 Bearer 值</button>
+                    </div>
+                    <p class="note token-warning" data-en="Only paste tokens into trusted clients. Clipboard history and sync may keep a copy.">请只粘贴到可信客户端。剪贴板历史记录和同步功能可能会保留令牌。</p>
+                    <div class="token-action">
+                      <div>
+                        <b data-en="Token access">令牌访问</b>
+                        <p class="note" id="token-toggle-help"></p>
+                      </div>
+                      <button type="button" class="quiet" id="toggle-token" aria-describedby="token-toggle-help"></button>
+                    </div>
+                    <div class="token-action">
+                      <div>
+                        <b data-en="Reset token">重置令牌</b>
+                        <p class="note" data-en="The old token stops working immediately. Run AI setup again or update the token in your client.">旧令牌立即失效。请重新运行 AI 快速配置，或手动更新客户端令牌。</p>
+                      </div>
+                      <button type="button" class="quiet" id="rotate-token" data-en="Reset token">重置令牌</button>
+                    </div>
+                    <div class="token-action" id="token-delete">
+                      <div>
+                        <b data-en="Delete token">删除令牌</b>
+                        <p class="note" data-en="Permanently removes this client and its permissions. Your mail is unaffected.">同时移除此客户端及其权限，无法撤销。邮箱里的邮件不受影响。</p>
+                      </div>
+                      <button type="button" class="quiet danger" id="remove-client" data-en="Delete token">删除令牌</button>
+                    </div>
+                    <p class="safety" id="default-protected"><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg><span data-en="You can disable or reset the default token. It cannot be deleted.">默认令牌可禁用或重置，不能删除。</span></p>
+                  </section>
                 </div>
-                <div class="field">
-                  <b data-en="Accounts this client can access">可访问的账户</b>
-                  <p class="note" data-en="Select at least one account to let this client read mail and download attachments.">未选账户时，客户端无法读取邮件或下载附件。</p>
-                  <label class="consent"><input type="checkbox" id="scope-all" /><span data-en="All accounts, including future accounts">全部账户（含未来新增的账户）</span></label>
-                  <div id="account-list"></div>
-                </div>
-                <div class="field">
-                  <label class="consent"><input type="checkbox" id="client-writes" /><b data-en="Allow changes">允许修改</b></label>
-                  <p class="note" data-en="Mail permissions still apply. If you turn off deletion confirmations, this client can delete mail without asking.">仍需在「邮件权限」中授权具体操作。关闭删除确认后，客户端可直接执行对应删除操作。</p>
-                </div>
-                <div class="editor-actions">
-                  <button type="button" class="primary" id="save-client" data-en="Save">保存</button>
-                  <button type="button" class="quiet" id="cancel-client" data-en="Cancel">取消</button>
-                </div>
-                <details id="client-danger">
-                  <summary id="danger-title" data-en="Reset token or revoke access">重置令牌或撤销访问</summary>
-                  <div class="editor-actions">
-                    <button type="button" class="quiet danger" id="rotate-token" data-en="Reset token">重置令牌</button>
-                    <button type="button" class="quiet danger" id="remove-client" data-en="Remove client">移除客户端</button>
+                <section class="card narrow" id="client-editor" hidden>
+                  <h2 id="editor-heading"></h2>
+                  <div class="field">
+                    <label for="client-id" data-en="Client name">客户端名称</label>
+                    <input type="text" id="client-id" autocomplete="off" maxlength="64" placeholder="例如 work，仅限英文字母、数字、- 和 _" data-en-placeholder="e.g. work (A–Z, a–z, 0–9, - or _)" />
                   </div>
-                </details>
-              </section>
+                  <div class="field">
+                    <b data-en="Accounts this client can access">可访问的账户</b>
+                    <p class="note" data-en="Select at least one account to let this client read mail and download attachments.">未选账户时，客户端无法读取邮件或下载附件。</p>
+                    <label class="consent"><input type="checkbox" id="scope-all" /><span data-en="All accounts, including future accounts">全部账户（含未来新增的账户）</span></label>
+                    <div id="account-list"></div>
+                  </div>
+                  <div class="field">
+                    <label class="consent"><input type="checkbox" id="client-writes" /><b data-en="Allow changes">允许修改</b></label>
+                    <p class="note" data-en="Mail permissions still apply. If you turn off deletion confirmations, this client can delete mail without asking.">仍需在「邮件权限」中授权具体操作。关闭删除确认后，客户端可直接执行对应删除操作。</p>
+                  </div>
+                  <div class="editor-actions">
+                    <button type="button" class="primary" id="save-client" data-en="Save">保存</button>
+                    <button type="button" class="quiet" id="cancel-client" data-en="Cancel">取消</button>
+                  </div>
+                </section>
+              </div>
             </fieldset>
           </div>
         </div>

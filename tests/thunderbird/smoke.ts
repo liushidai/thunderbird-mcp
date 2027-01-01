@@ -418,7 +418,8 @@ async function smoke(dir: string, smtp: ReturnType<typeof smtpSink>) {
       await waitFor(() => control.ready("offline"), "offline service detection");
       assert(!existsSync(pinFile) && !bridge.status().connected);
       writeFileSync(configFile, JSON.stringify({ port: bridge.port, token, pairingKey }));
-      await waitFor(() => control.ready("paired") && bridge.status().connected, "options pairing");
+      await waitFor(() => control.ready("paired") && bridge.status().connected, "inline pairing and standalone settings");
+      console.log("Verified inline add-on options and standalone settings in a new tab");
       assert.equal(bridge.status().extensionVersion, manifest.version);
       assert(existsSync(pinFile));
       console.log("Verified offline recovery, automatic discovery, synthetic click rejection and pairing via the isolated native host");

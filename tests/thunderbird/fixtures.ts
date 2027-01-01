@@ -163,7 +163,27 @@ export function makeDriver(dir: string, xpi: string, url: string, port: number, 
           control.send("error: " + e.message);
         }
       };
-      control.onopen = () => {
+      control.onopen = async () => {
+        try {
+          const tab = await messenger.tabs.getCurrent();
+          if (tab) {
+            // This background tab was opened by the inline driver below.
+            const status = await messenger.runtime.sendMessage({ type: "status" });
+            if (!el("open-in-tab").hidden || !status?.paired || status.state !== "connected") {
+              throw new Error("Invalid standalone settings page");
+            }
+            control.send("standalone");
+            await messenger.tabs.remove(tab.id);
+            return;
+          }
+          if (el("open-in-tab").hidden || !el("open-in-tab").getBoundingClientRect().width ||
+              !el("open-in-tab").textContent.includes("在新标签页打开")) {
+            throw new Error("No shortcut in the inline add-on settings");
+          }
+        } catch (error) {
+          control.send("error: " + error.message);
+          return;
+        }
         let submitted = false;
         const poll = setInterval(async () => {
           const state = el("status").dataset.state;
@@ -187,6 +207,7 @@ export function makeDriver(dir: string, xpi: string, url: string, port: number, 
               el("language").click();
               if (document.documentElement.lang !== "en" || el("pair").textContent !== "Allow pairing" ||
                   !document.title.includes("Local connection") || el("status").textContent !== "Ready to pair" ||
+                  !el("open-in-tab").textContent.includes("Open in new tab") ||
                   el("client-list").getAttribute("aria-label") !== "Select a client" ||
                   !el("client-id").placeholder.includes("e.g.")) throw new Error("English pairing UI is incomplete");
               el("language").click();
@@ -224,7 +245,15 @@ export function makeDriver(dir: string, xpi: string, url: string, port: number, 
               control.send("error: Global scope or manual setup was unavailable");
               return;
             }
-            for (const id of ["permissions", "confirmation", "connection", "access"]) {
+            el("go-tokens").click();
+            if (el("view-tokens").hidden || !el("view-access").hidden || el("token-name").textContent !== "default" ||
+                el("token-state").textContent !== "已启用" || el("toggle-token").textContent !== "禁用令牌" ||
+                !el("remove-client").hidden || !el("copy-token").getBoundingClientRect().height ||
+                !el("rotate-token").getBoundingClientRect().height || el("token-list").children.length !== 1) {
+              control.send("error: Missing token controls or default token protection");
+              return;
+            }
+            for (const id of ["permissions", "confirmation", "connection", "tokens", "access"]) {
               el("tab-" + id).click();
               if (el("tab-" + id).getAttribute("aria-selected") !== "true" ||
                   document.querySelectorAll('[role="tabpanel"]:not([hidden])').length !== 1 ||
@@ -235,7 +264,7 @@ export function makeDriver(dir: string, xpi: string, url: string, port: number, 
             }
             el("language").click();
             if (el("status").textContent !== "Connected" || el("toggle-access").textContent !== "Pause access" ||
-                el("setup-preview").textContent !== preview ||
+                el("setup-preview").textContent !== preview || el("toggle-token").textContent !== "Disable token" ||
                 !el("setup-prompt").textContent.includes("global MCP settings for all projects") ||
                 !el("confirmation-status-delete").textContent.includes("Ask for each batch") ||
                 /[\u4e00-\u9fff]/.test(el("actions").textContent)) {
@@ -243,6 +272,9 @@ export function makeDriver(dir: string, xpi: string, url: string, port: number, 
               return;
             }
             control.send("paired");
+            // Privileged tabs cannot receive trusted clicks from Marionette.
+            // Use the production page URL without disturbing the inline view.
+            await messenger.tabs.create({ url: messenger.runtime.getURL("options/index.html"), active: false });
           }
         }, 100);
       };
@@ -311,6 +343,7 @@ export function makeDriver(dir: string, xpi: string, url: string, port: number, 
 export function fixtureControl() {
   const path = "/" + randomUUID();
   let state = "";
+  let standalone = false;
   let reviewer: ServerWebSocket<unknown> | undefined;
   const server = Bun.serve({
     hostname: "127.0.0.1", port: 0, development: false,
@@ -322,6 +355,7 @@ export function fixtureControl() {
     websocket: {
       maxPayloadLength: 1024,
       message(ws, data) {
+        if (String(data) === "standalone") { standalone = true; return; }
         state = String(data);
         if (state === "paired") ws.subscribe("options");
         if (state === "review") reviewer = ws;
@@ -332,7 +366,7 @@ export function fixtureControl() {
     url: `ws://127.0.0.1:${server.port}${path}`,
     ready(expected: "seeded" | "delivered" | "offline" | "paired" | "review" | "direct" | "restore" | `submitted:${string}`) {
       if (state.startsWith("error:")) throw new Error(state);
-      return state === expected;
+      return state === expected && (expected !== "paired" || standalone);
     },
     decide(operationId: string, kind: string, decision: "approve" | "reject") {
       assert(reviewer, "Expected an open review page");

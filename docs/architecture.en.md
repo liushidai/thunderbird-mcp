@@ -105,7 +105,9 @@ The `discover` and `pair` messages are exclusive to the local helper. Neither MC
 
 The `/mcp` endpoint serves tools to clients with valid Bearer tokens. Access management starts in the extension’s settings page. The background page uses separate `admin` and `adminResult` frames over the authenticated `/bridge` connection. MCP clients have no access management tools. Pausing access makes `/mcp` return HTTP 403. Administrators can still resume access through the paired connection.
 
-Administrators can manage individual tokens, account scopes and write access for `default` and up to 32 additional clients. Additional clients start with read-only access and can be removed individually. The settings page can copy the address, token or Bearer value.
+The **Tokens** tab manages credentials, account scopes and write access for `default` and up to 32 additional clients. Additional clients start with read-only access. Deleting a token also removes its client configuration. Administrators can disable `default` but cannot delete it.
+
+Bridge protocol v6 adds two administrative commands. `listTokens` returns status and permission summaries. The extension requests a credential separately when the user copies it. `setTokenEnabled` updates a client’s `tokenEnabled` flag. The primary token’s flag lives at the root of the configuration. Missing flags default to enabled. A disabled token receives HTTP 401, and the helper refuses to create or use its stdio configuration. Resetting a token or pausing all MCP access preserves each token’s enabled state.
 
 AI quick setup defaults to the current project and offers a global option for the current user. The prompt asks the local AI to run the registered helper with `mcp-config <client-name>`, merge the resulting stdio entry `{ command, args }` and verify the connection with `mail_status`. Both the prompt and the output omit the token.
 
@@ -115,7 +117,7 @@ Access updates include a revision to prevent stale settings pages from overwriti
 
 ### Bridge protocol v6
 
-Version 1.2.0 keeps bridge protocol v6 from 1.1.0. One-click pairing leaves MCP tools, receipts and default permissions unchanged. The bridge protocol version is independent of the transport used by MCP clients.
+Version 1.2.3 keeps bridge protocol v6 from 1.1.0. One-click pairing leaves MCP tools, receipts and default permissions unchanged. The bridge protocol version is independent of the transport used by MCP clients.
 
 ```mermaid
 sequenceDiagram

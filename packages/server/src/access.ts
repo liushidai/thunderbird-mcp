@@ -14,21 +14,28 @@ export class Access {
   get enabled() { return this.config.mcpEnabled ?? true; }
 
   get clients() {
-    const { token, accountIds = null, allowChanges = true, clients = [] } = this.config;
-    return [{ clientId: "default", token, accountIds, allowChanges }, ...clients];
+    const { token, tokenEnabled, accountIds = null, allowChanges = true, clients = [] } = this.config;
+    return [{ clientId: "default", token, tokenEnabled, accountIds, allowChanges }, ...clients];
   }
 
-  private summary() {
+  // Per-token access is independent of the global MCP pause. Legacy tokens
+  // have no flag and stay enabled until explicitly disabled.
+  get enabledClients() { return this.clients.filter(client => client.tokenEnabled !== false); }
+
+  private summary(includeTokenState = false) {
     return {
       ok: true as const, revision: this.revision, enabled: this.enabled,
-      clients: this.clients.map(({ clientId, allowChanges, accountIds }) => ({
+      clients: this.clients.map(({ clientId, allowChanges, accountIds, tokenEnabled }) => ({
         clientId, allowChanges: allowChanges === true, accountCount: accountIds?.length ?? null,
+        // Older v6 extensions strictly validate the original response shape.
+        ...(includeTokenState ? { tokenEnabled: tokenEnabled ?? true } : {}),
       })),
     };
   }
 
   execute(command: AdminCommand): AdminResult {
     if (command.action === "list") return this.summary();
+    if (command.action === "listTokens") return this.summary(true);
     if (command.revision !== this.revision) return { ok: false, code: "STALE" };
     const next = structuredClone(this.config);
     if (command.action === "enable") {
@@ -54,6 +61,11 @@ export class Access {
           case "token": return { ...this.summary(), token: entry.token };
           case "detail": return { ...this.summary(), detail: { clientId, accountIds: entry.accountIds ?? null } };
           case "rotate": entry.token = nonce(); break;
+          case "setTokenEnabled":
+            // Preserve the original config shape when no tokens are disabled.
+            if (command.enabled) delete entry.tokenEnabled;
+            else entry.tokenEnabled = false;
+            break;
           case "update":
             entry.accountIds = command.accountIds;
             entry.allowChanges = command.allowChanges;
@@ -72,6 +84,6 @@ export class Access {
     catch { return { ok: false, code: "SAVE_FAILED" }; }
     this.config = verified.data;
     this.revision = revision;
-    return this.summary();
+    return this.summary(command.action === "setTokenEnabled");
   }
 }

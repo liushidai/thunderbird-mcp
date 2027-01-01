@@ -2,9 +2,11 @@
 
 [简体中文](CHANGELOG.md) | **English**
 
-## 1.2.0 (Unreleased)
+## 1.2.3
 
-- Settings now have four tabs for MCP access, mail permissions, deletion confirmations, and the local service. Open **Pending requests** from the header.
+- Open the full settings from the **Options** or **Preferences** tab in the Add-ons Manager. Select **Open in new tab** for a separate view.
+- Settings now have five tabs for MCP access, tokens, mail permissions, deletion confirmations, and the local service. Open **Pending requests** from the header.
+- The **Tokens** tab lets you copy, reset, disable, enable and delete tokens. Disabling a token blocks HTTP and stdio access. Deleting it also removes its client configuration. You can disable `default` but cannot delete it.
 - AI quick setup lets a local AI client configure stdio through the pairing helper without pasting a token or setting an environment variable. It defaults to the current project and offers a global option. All six HTTP templates remain under **Manual setup**.
 - Settings and review pages default to Simplified Chinese. Select **English** in the header to switch languages. Both pages remember the same preference.
 - For first-time pairing, the extension discovers the local port and verifies the server. Review the data sharing notice and click **允许配对** (Allow pairing). You no longer need to enter a port, copy a pairing key, or select a configuration file. The extension retries automatically while the server is offline.

@@ -39,7 +39,7 @@ export function startServer(options: Options) {
 
   async function mcp(request: Request) {
     if (!access.enabled) return new Response(null, { status: 403 });
-    const client = access.clients.find(entry => authorized(request, entry.token));
+    const client = access.enabledClients.find(entry => authorized(request, entry.token));
     if (!client) return new Response(null, { status: 401, headers: { "WWW-Authenticate": "Bearer" } });
 
     // A request can outlive its token while the SDK reads a body or streams

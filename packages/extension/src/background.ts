@@ -8,7 +8,7 @@ import { confirmations } from "./confirmation";
 import { operations } from "./operations/manager";
 import { REVIEW_PAGE } from "./review";
 import {
-  CONSENT_VERSION, DRAFT_PERMISSIONS, OPTIONAL_PERMISSIONS,
+  CONSENT_VERSION, DRAFT_PERMISSIONS, OPTIONAL_PERMISSIONS, OPTIONS_PAGE,
   type Pairing, type SettingsAction, type SettingsStatus,
 } from "./settings";
 
@@ -162,7 +162,7 @@ runtime.onMessage.addListener((message, sender) => {
     if (typeof reviewId !== "string" || (decision !== "approve" && decision !== "reject")) return;
     return operations.decide(reviewId, decision).then(() => ({ submitted: true }));
   }
-  if (sender.url !== runtime.getURL("options/index.html")) return;
+  if (sender.url !== runtime.getURL(OPTIONS_PAGE)) return;
   if (message.type === "access") {
     const result = queue.then(async () => {
       if (!pairing || client?.state !== "connected") return { ok: false, code: "UNAVAILABLE" } as const;

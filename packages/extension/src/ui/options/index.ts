@@ -1,6 +1,6 @@
 import type { BridgeState } from "../../bridge/client";
 import {
-  DRAFT_PERMISSIONS, type OptionalPermission, type SettingsAction, type SettingsStatus,
+  DRAFT_PERMISSIONS, OPTIONS_PAGE, type OptionalPermission, type SettingsAction, type SettingsStatus,
 } from "../../settings";
 import { notifyReview } from "../../review";
 import { createAccessControls } from "./access";
@@ -59,9 +59,10 @@ const disconnect = document.querySelector<HTMLButtonElement>("#disconnect")!;
 const error = document.getElementById("error")!;
 const review = document.querySelector<HTMLButtonElement>("#review")!;
 const offline = document.getElementById("offline")!;
-const panels = ["access", "permissions", "confirmation", "connection"] as const;
+const panels = ["access", "tokens", "permissions", "confirmation", "connection"] as const;
 type Panel = typeof panels[number];
 let currentPanel: Panel = "access";
+const accessPages = document.getElementById("access-pages")!;
 
 function selectPanel(name: Panel, focus = false) {
   currentPanel = name;
@@ -73,7 +74,8 @@ function selectPanel(name: Panel, focus = false) {
     document.getElementById("view-" + panel)!.hidden = !active;
     if (active && focus) tab.focus();
   }
-  offline.hidden = name !== "access" || status.dataset.state === "connected";
+  accessPages.hidden = name !== "access" && name !== "tokens";
+  offline.hidden = accessPages.hidden || status.dataset.state === "connected";
 }
 
 panels.forEach((name, index) => {
@@ -87,7 +89,9 @@ panels.forEach((name, index) => {
     selectPanel(panels[(next + panels.length) % panels.length]!, true);
   });
 });
+selectPanel("access");
 document.getElementById("go-connection")!.addEventListener("click", () => selectPanel("connection", true));
+document.getElementById("go-tokens")!.addEventListener("click", () => selectPanel("tokens", true));
 document.getElementById("go-confirmation")!.addEventListener("click", () => selectPanel("confirmation", true));
 
 document.getElementById("version")!.textContent = `v${messenger.runtime.getManifest().version}`;
@@ -102,6 +106,24 @@ function showError(zh: string, en: string) {
   error.textContent = t(zh, en);
   error.hidden = false;
 }
+
+// Thunderbird's Add-ons Manager hosts the options page outside a normal tab.
+// Keep the same extension URL and sender checks for both ways of opening it.
+const openInTab = document.querySelector<HTMLButtonElement>("#open-in-tab")!;
+void messenger.tabs?.getCurrent().then(tab => {
+  openInTab.hidden = !!tab;
+}).catch(() => { /* The inline settings still work without this shortcut. */ });
+openInTab.addEventListener("click", async event => {
+  if (!event.isTrusted || openInTab.hidden || openInTab.disabled || document.hidden || window.top !== window) return;
+  openInTab.disabled = true;
+  try {
+    await messenger.tabs.create({ url: messenger.runtime.getURL(OPTIONS_PAGE) });
+  } catch {
+    showError("无法打开新标签页。仍可在此处修改设置。", "Couldn’t open a new tab. You can still use these settings here.");
+  } finally {
+    openInTab.disabled = false;
+  }
+});
 
 function renderConnectionText() {
   if (!connection) return;
@@ -132,7 +154,7 @@ function render(result: SettingsStatus): void {
     void refreshGrants();
   } else if (currentPanel !== "access") selectPanel("access");
   review.hidden = !result.paired;
-  offline.hidden = currentPanel !== "access" || result.state === "connected";
+  offline.hidden = accessPages.hidden || result.state === "connected";
   actions.hidden = !result.paired;
   settings.hidden = result.paired;
   access.render(result);

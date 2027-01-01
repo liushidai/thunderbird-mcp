@@ -9,12 +9,14 @@ const portSchema = z.int().min(1024).max(65535);
 export const serverConfigSchema = z.strictObject({
   port: z.union([portSchema, z.literal(0)]),
   token: pairingKeySchema,
+  tokenEnabled: z.boolean().optional(),
   pairingKey: pairingKeySchema,
   mcpEnabled: z.boolean().optional(),
   accountIds: accountScopeSchema.optional(),
   allowChanges: z.boolean().optional(),
   clients: z.array(z.strictObject({
     clientId: clientIdSchema, token: pairingKeySchema, accountIds: accountScopeSchema,
+    tokenEnabled: z.boolean().optional(),
     allowChanges: z.boolean().optional(),
   })).max(32).optional(),
 }).refine(({ token, pairingKey, clients = [] }) =>

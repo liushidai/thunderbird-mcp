@@ -7,9 +7,11 @@ const client = z.strictObject({ clientId: clientIdSchema, revision });
 const edit = client.extend({ accountIds: accountScopeSchema, allowChanges: z.boolean() });
 export const adminCommandSchema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("list") }),
+  z.strictObject({ action: z.literal("listTokens") }),
   client.extend({ action: z.literal("detail") }),
   client.extend({ action: z.literal("token") }),
   client.extend({ action: z.literal("rotate") }),
+  client.extend({ action: z.literal("setTokenEnabled"), enabled: z.boolean() }),
   client.extend({ action: z.literal("remove") }),
   edit.extend({ action: z.literal("create") }),
   edit.extend({ action: z.literal("update") }),
@@ -22,6 +24,7 @@ export const adminResultSchema = z.discriminatedUnion("ok", [
     ok: z.literal(true), revision, enabled: z.boolean(),
     clients: z.array(z.strictObject({
       clientId: clientIdSchema, allowChanges: z.boolean(), accountCount: z.int().min(0).max(100).nullable(),
+      tokenEnabled: z.boolean().optional(),
     })).max(33),
     detail: z.strictObject({ clientId: clientIdSchema, accountIds: accountScopeSchema }).optional(),
     token: z.string().regex(/^[a-f0-9]{64}$/).optional(),
@@ -34,5 +37,5 @@ export const adminResultSchema = z.discriminatedUnion("ok", [
 export type AdminResult = z.infer<typeof adminResultSchema>;
 
 export function changesAccess(command: AdminCommand) {
-  return !["list", "detail", "token"].includes(command.action);
+  return !["list", "listTokens", "detail", "token"].includes(command.action);
 }

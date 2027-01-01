@@ -51,6 +51,7 @@ for (const file of [
   ".editorconfig", ".gitignore",
   "package.json", "tsconfig.json", "tsconfig.base.json", "mise.toml", "bun.lock",
   "packages/extension/manifest.json", ".github/workflows/release.yml",
+  "packages/extension/_locales/zh_CN/messages.json", "packages/extension/_locales/en/messages.json",
 ]) sources[file] = await readFile(file);
 for (const pkg of ["server", "protocol", "extension"]) {
   for (const file of ["package.json", "tsconfig.json"]) {
